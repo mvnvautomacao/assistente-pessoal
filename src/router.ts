@@ -103,6 +103,18 @@ import {
 } from "./expenses/pendingRemoveRecurring";
 import { currentWeekRange, currentMonthRange, lastNDaysRange, singleDayRange, buildExpenseReportText } from "./expenses/reportText";
 import { setBudget, removeBudget, getBudget, listBudgets, checkBudgetAlert } from "./expenses/budgets";
+import {
+  CLOSING_ASK_CARD_TEXT,
+  CLOSING_DAY_INVALID_TEXT,
+  cardClosingNotSetText,
+  cardClosingRemovedText,
+  cardClosingSavedText,
+  cardNotFoundText,
+  findCardForClosing,
+  getCardClosingDay,
+  isValidClosingDay,
+  setCardClosingDay,
+} from "./expenses/cardInvoice";
 import { setLastShownExpenses, getLastShownExpenses, getLastShownLabel, clearLastShownExpenses } from "./expenses/listCache";
 import { setPendingListChoice, getPendingListChoice, clearPendingListChoice } from "./expenses/pendingListChoice";
 import {
@@ -654,7 +666,9 @@ Pra juntar duas categorias numa só (a de origem deixa de existir): "junta a cat
 
 Você pode dizer qual usou na hora de registrar o gasto, tipo "50 no mercado no pix".
 
-Se não disser nada, eu uso a sua forma padrão. Pra definir ou mudar qual é a padrão: "meu pagamento padrão é pix"`;
+Se não disser nada, eu uso a sua forma padrão. Pra definir ou mudar qual é a padrão: "meu pagamento padrão é pix"
+
+💳 Fatura do cartão: me diga o dia em que ele fecha, tipo "o cartão Nubank fecha dia 10". Nesse dia, às 21h, te mando o resumo da fatura que fechou (do dia seguinte ao fechamento anterior até o dia do fechamento), com o total, as categorias e as parcelas. Pra parar: "tira o fechamento do Nubank". Também dá pra mudar na página de formas de pagamento do painel.`;
     default:
       return null;
   }
@@ -1797,7 +1811,7 @@ function editRequestLabel(interpretation: Interpretation): string {
     if (interpretation.type === "edit_income" || interpretation.type === "delete_income") return `entrada ${ref}`;
     return `item ${ref} da agenda`;
   }
-  return (interpretation as { query?: string }).query || "esse item";
+  return (interpretation as { query?: string }).query || (interpretation as { payment_method?: string }).payment_method || "esse item";
 }
 
 // a pergunta de EXCLUSAO (1/3) que esta esperando resposta, com o rotulo do item (Card 21, RN03). A de apagar entrada ja entra em
@@ -1832,6 +1846,20 @@ function pendingEditBlockerLabel(from: string): string | null {
   if (deletion) return deletion;
   const choice = getPendingTargetChoice(from);
   return choice ? editRequestLabel(choice.action) : null;
+}
+
+// cartao citado no cadastro/remocao do fechamento; sem nome ou sem cartao com esse nome, responde e devolve null
+async function findCardOrExplain(from: string, query: string | undefined, activityType: string) {
+  if (!query?.trim()) {
+    await sendText(from, CLOSING_ASK_CARD_TEXT);
+    return null;
+  }
+  const card = findCardForClosing(from, query);
+  if (!card) {
+    logActivity(from, activityType, `cartao "${query}" nao encontrado`);
+    await sendText(from, cardNotFoundText(query, listPaymentMethods(from)));
+  }
+  return card;
 }
 
 async function processInterpretations(from: string, items: Interpretation[]) {
@@ -5932,6 +5960,33 @@ async function handleInterpretation(from: string, interpretation: Interpretation
       setDefaultPaymentMethod(from, paymentMethod.id);
       logActivity(from, "set_default_payment", `forma de pagamento padrao agora e "${paymentMethod.name}"`);
       await sendText(from, `✅ Forma de pagamento padrão definida como "${paymentMethod.name}". Vou usar essa quando você não especificar outra.`);
+      break;
+    }
+    // Card 25: dia de fechamento do cartao -- so em forma de pagamento que ja existe (nunca cria por erro de digitacao)
+    case "set_card_closing": {
+      const day = interpretation.day_of_month;
+      if (!isValidClosingDay(day)) {
+        logActivity(from, "set_card_closing", `dia de fechamento invalido (${day ?? "vazio"})`);
+        await sendText(from, CLOSING_DAY_INVALID_TEXT);
+        break;
+      }
+      const card = await findCardOrExplain(from, interpretation.payment_method, "set_card_closing");
+      if (!card) break;
+      setCardClosingDay(from, card.id, day);
+      logActivity(from, "set_card_closing", `fechamento do cartao "${card.name}" agora e dia ${day}`);
+      await sendText(from, cardClosingSavedText(card.name, day));
+      break;
+    }
+    case "remove_card_closing": {
+      const card = await findCardOrExplain(from, interpretation.payment_method, "remove_card_closing");
+      if (!card) break;
+      if (getCardClosingDay(from, card.id) === null) {
+        await sendText(from, cardClosingNotSetText(card.name));
+        break;
+      }
+      setCardClosingDay(from, card.id, null);
+      logActivity(from, "remove_card_closing", `fechamento do cartao "${card.name}" removido`);
+      await sendText(from, cardClosingRemovedText(card.name));
       break;
     }
     case "event": {

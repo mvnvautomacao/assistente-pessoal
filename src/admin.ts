@@ -245,6 +245,8 @@ const TYPE_LABEL: Record<string, string> = {
   job_missed: "⏭️ Rotina perdida",
   correct_category: "✏️ Categoria corrigida",
   set_default_payment: "💳 Pagamento padrão",
+  set_card_closing: "💳 Fechamento do cartão",
+  remove_card_closing: "💳 Fechamento do cartão removido",
   expense_report: "💰 Resumo de gastos",
   set_report_day: "📆 Dia do relatório",
   set_budget: "🎯 Orçamento definido",

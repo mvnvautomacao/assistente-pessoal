@@ -63,6 +63,26 @@ export function findCardForClosing(fromNumber: string, query: string): PaymentMe
   return containing.length === 1 ? containing[0] : null;
 }
 
+// ---- textos do cadastro pelo WhatsApp ----------------------------------------------------------------------------
+
+export const CLOSING_DAY_INVALID_TEXT = "O dia de fechamento precisa ser um número de 1 a 31.";
+export const CLOSING_ASK_CARD_TEXT = 'Qual cartão? Me diga, ex: "o cartão Nubank fecha dia 10".';
+
+export function cardNotFoundText(query: string, methods: PaymentMethod[]): string {
+  const list = methods.length ? `Seus cartões: ${methods.map((m) => m.name).join(", ")}.` : "Você ainda não tem nenhuma forma de pagamento cadastrada.";
+  return `Não achei o cartão "${query.trim()}". ${list}`;
+}
+
+export function cardClosingSavedText(cardName: string, day: number): string {
+  const shortMonths = day > 28 ? `
+Nos meses que não têm dia ${day}, a fatura fecha no último dia do mês.` : "";
+  return `✅ Fechamento do cartão *${cardName}* salvo: dia ${day}.
+Todo dia ${day}, à noite, te mando o resumo da fatura.${shortMonths}`;
+}
+
+export const cardClosingRemovedText = (cardName: string) => `✅ Pronto, não vou mais enviar o resumo da fatura do *${cardName}*.`;
+export const cardClosingNotSetText = (cardName: string) => `O cartão *${cardName}* não tem dia de fechamento cadastrado, então não estou enviando o resumo da fatura dele.`;
+
 // ---- ciclo da fatura (puro) ------------------------------------------------------------------------------------
 
 export interface InvoiceCycle {
