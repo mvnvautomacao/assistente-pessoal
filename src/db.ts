@@ -451,6 +451,12 @@ const paymentMethodColumns = db.prepare(`PRAGMA table_info(payment_methods)`).al
 if (!paymentMethodColumns.some((c) => c.name === "credit_limit")) {
   db.exec(`ALTER TABLE payment_methods ADD COLUMN credit_limit REAL`);
 }
+// Card 25: dia de fechamento do cartao (1 a 31, NULL = sem fechamento) -- ver expenses/cardInvoice.ts
+if (!paymentMethodColumns.some((c) => c.name === "closing_day")) {
+  db.exec(`ALTER TABLE payment_methods ADD COLUMN closing_day INTEGER`);
+}
+// consultas por periodo de um numero (fatura do cartao, relatorios): nao havia indice por (from_number, date)
+db.exec(`CREATE INDEX IF NOT EXISTS idx_expenses_from_date ON expenses (from_number, date)`);
 
 // Estado de conversa que precisa sobreviver a reinicio (confirmacoes de edicao, escolha
 // de item, menu guiado, desfazer) -- ver src/pending/store.ts. Uma linha por (numero, tipo).

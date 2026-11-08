@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { isCardMethodName, setPaymentMethodLimit } from "../expenses/balance";
 import { db } from "../db";
+import { getClosingDays, isValidClosingDay, setCardClosingDay } from "../expenses/cardInvoice";
 import {
   listPaymentMethods,
   getOrCreatePaymentMethod,
@@ -33,6 +34,8 @@ paymentMethodsRouter.get("/dashboard/payment-methods", (req, res) => {
     )
   );
 
+  const closingDays = getClosingDays(phone);
+
   const rows = pageItems
     .map(
       (m) => `
@@ -51,6 +54,12 @@ paymentMethodsRouter.get("/dashboard/payment-methods", (req, res) => {
               </form>`
             : "—"
         }</td>
+        <td class="cell-form" data-label="Dia de fechamento">
+          <form class="inline" method="post" action="/dashboard/payment-methods/${m.id}/closing-day?${qs}">
+            <input type="number" step="1" min="1" max="31" name="closing_day" placeholder="Sem fechamento" value="${closingDays.get(m.id) ?? ""}" style="width:130px">
+            <button type="submit" class="btn secondary" style="padding:6px 10px">Salvar</button>
+          </form>
+        </td>
         <td data-label="Padrão">${
           defaultMethod?.id === m.id
             ? '<span class="tag">Padrão</span>'
@@ -71,11 +80,12 @@ paymentMethodsRouter.get("/dashboard/payment-methods", (req, res) => {
   <header><h1>Formas de pagamento</h1></header>
 
   <div class="table-wrap"><table class="mobile-cards">
-    <tr><th>Nome</th><th>Limite do cartão</th><th>Padrão</th><th></th></tr>
-    ${rows || `<tr><td colspan="4" class="empty">Nenhuma forma de pagamento ainda.</td></tr>`}
+    <tr><th>Nome</th><th>Limite do cartão</th><th>Dia de fechamento</th><th>Padrão</th><th></th></tr>
+    ${rows || `<tr><td colspan="5" class="empty">Nenhuma forma de pagamento ainda.</td></tr>`}
   </table></div>
   ${renderPagination({ basePath: "/dashboard/payment-methods", params: { phone }, page, perPage, total: methods.length })}
   <p style="color:var(--muted);font-size:0.82rem;margin-top:8px">A forma padrão é usada automaticamente quando você não especifica no WhatsApp. Pra mudar, clique em "Tornar padrão" na linha desejada, ou mande uma mensagem tipo "meu pagamento padrão é pix".</p>
+  <p style="color:var(--muted);font-size:0.82rem;margin-top:4px">Dia de fechamento (1 a 31): no dia em que o cartão fecha, às 21h, você recebe no WhatsApp o resumo da fatura com os gastos do ciclo. Deixe vazio e salve para parar. Nos meses mais curtos vale o último dia do mês.</p>
 
   <h2 style="font-size:0.95rem;margin:28px 0 12px">Nova forma de pagamento</h2>
   <form class="card-form" method="post" action="/dashboard/payment-methods/new?${qs}">
@@ -109,6 +119,15 @@ paymentMethodsRouter.post("/dashboard/payment-methods/:id/limit", (req, res) => 
   const value = raw === "" ? null : Number(raw);
   const limit = value !== null && Number.isFinite(value) && value > 0 && value <= 100_000_000 ? value : null;
   setPaymentMethodLimit(phone, Number(req.params.id), limit);
+  res.redirect(`/dashboard/payment-methods?phone=${encodeURIComponent(phone)}`);
+});
+
+// dia de fechamento (Card 25): vazio limpa; fora de 1 a 31 (ou nao inteiro) nao muda nada
+paymentMethodsRouter.post("/dashboard/payment-methods/:id/closing-day", (req, res) => {
+  const phone = getPhone(req);
+  const raw = String(req.body.closing_day ?? "").trim();
+  if (raw === "") setCardClosingDay(phone, Number(req.params.id), null);
+  else if (/^\d{1,2}$/.test(raw) && isValidClosingDay(Number(raw))) setCardClosingDay(phone, Number(req.params.id), Number(raw));
   res.redirect(`/dashboard/payment-methods?phone=${encodeURIComponent(phone)}`);
 });
 
