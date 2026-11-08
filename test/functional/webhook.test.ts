@@ -2546,18 +2546,21 @@ test("edit_event: pede confirmacao antes de remarcar, preserva a duracao do even
 test("edit_event: mudar so o dia mantem o horario original, e mudar so o horario mantem o dia original", async (t) => {
   const EV1B = "551100090109";
   seed(EV1B);
-  const event = createEvent({ fromNumber: EV1B, title: "Consulta médica", start: "2026-11-02T11:00:00-03:00" });
+  // datas relativas a hoje: com data fixa o evento ficava no passado e a busca (so eventos futuros) nao achava mais nada
+  const originalDay = nearFutureDateString();
+  const newDay = addDaysToDateString(originalDay, 8);
+  const event = createEvent({ fromNumber: EV1B, title: "Consulta médica", start: `${originalDay}T11:00:00-03:00` });
 
   const { queueReply } = withMocks(t);
-  queueReply([{ type: "edit_event", query: "consulta médica", new_date: "2026-11-10" }]); // so o dia, sem new_time
-  await handleIncomingMessage(evolutionMessage(EV1B, "muda a consulta médica pro dia 10"));
+  queueReply([{ type: "edit_event", query: "consulta médica", new_date: newDay }]); // so o dia, sem new_time
+  await handleIncomingMessage(evolutionMessage(EV1B, "muda a consulta médica pro outro dia"));
   await handleIncomingMessage(evolutionMessage(EV1B, "sim"));
-  assert.equal(getEventById(EV1B, event.id)?.start, "2026-11-10T11:00:00-03:00"); // manteve as 11h
+  assert.equal(getEventById(EV1B, event.id)?.start, `${newDay}T11:00:00-03:00`); // manteve as 11h
 
   queueReply([{ type: "edit_event", query: "consulta médica", new_time: "15:30" }]); // so o horario, sem new_date
   await handleIncomingMessage(evolutionMessage(EV1B, "muda a consulta médica pras 15:30"));
   await handleIncomingMessage(evolutionMessage(EV1B, "sim"));
-  assert.equal(getEventById(EV1B, event.id)?.start, "2026-11-10T15:30:00-03:00"); // manteve o dia 10
+  assert.equal(getEventById(EV1B, event.id)?.start, `${newDay}T15:30:00-03:00`); // manteve o dia novo
 });
 
 test("edit_event: responder 'nao' nao muda a data", async (t) => {
