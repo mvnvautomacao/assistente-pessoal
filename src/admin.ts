@@ -157,6 +157,7 @@ const JOB_LABEL: Record<string, string> = {
   alertas_conta: "Alertas de conta (8h)",
   relatorio_semanal: "Relatório semanal (9h)",
   relatorio_mensal: "Relatório mensal (18h)",
+  fatura_cartao: "Fatura do cartão (21h, no fechamento)",
   limpeza_log: "Limpeza do log de atividade (3h)",
 };
 const JOB_STATUS_LABEL: Record<string, string> = { done: "concluída", running: "em andamento", failed: "falhou", missed: "perdida" };

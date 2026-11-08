@@ -1,6 +1,7 @@
 // Card 25: dia de fechamento do cartao e resumo da fatura que fechou. O "cartao" e qualquer forma de pagamento (payment_methods)
 // com closing_day cadastrado -- a escolha e do cliente, sem validacao pelo nome. Datas sempre como texto YYYY-MM-DD (timeSP.ts).
 import { db } from "../db";
+import { formatBRL } from "../confirmation/preview";
 import { addDaysToDateString, effectiveDayOfMonth } from "../timeSP";
 import { findPaymentMethodByName, findPaymentMethodMentionedIn, listPaymentMethods, NamedTotal, PaymentMethod } from "./service";
 
@@ -158,4 +159,76 @@ export function getCardInvoiceSummary(fromNumber: string, paymentMethodId: numbe
   }
   const categoryTotals = [...byCategory.entries()].map(([name, value]) => ({ name, total: value })).sort((a, b) => b.total - a.total);
   return { total, count: rows.length, categoryTotals, installmentCount, installmentTotal };
+}
+
+// ---- texto da fatura (secao 9 do card) -------------------------------------------------------------------------
+
+export const MAX_INVOICE_CATEGORIES = 5; // ate 5 itens na linha de categorias; passou disso, o resto soma em "Outros"
+const OTHERS = "Outros";
+
+const shortDate = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+
+function categoriesLine(categoryTotals: NamedTotal[]): string {
+  const isOthers = (name: string) => normalize(name) === normalize(OTHERS);
+  const named = categoryTotals.filter((c) => !isOthers(c.name));
+  let others = categoryTotals.filter((c) => isOthers(c.name)).reduce((sum, c) => sum + c.total, 0);
+  let shown = named;
+  if (named.length + (others > 0 ? 1 : 0) > MAX_INVOICE_CATEGORIES) {
+    shown = named.slice(0, MAX_INVOICE_CATEGORIES - 1);
+    others += named.slice(MAX_INVOICE_CATEGORIES - 1).reduce((sum, c) => sum + c.total, 0);
+  }
+  const items = shown.map((c) => `${c.name} ${formatBRL(c.total)}`);
+  if (others > 0) items.push(`${OTHERS} ${formatBRL(others)}`);
+  return `🏷️ ${items.join(" · ")}`;
+}
+
+function changeText(current: number, previous: number): string {
+  const pct = Math.round(((current - previous) / previous) * 100);
+  return pct > 0 ? `+${pct}%` : `${pct}%`;
+}
+
+export interface CardInvoiceTextParams {
+  cardName: string;
+  cycle: InvoiceCycle;
+  summary: CardInvoiceSummary;
+  previousTotal?: number; // total da fatura anterior do mesmo cartao; so aparece quando > 0 (RN11)
+}
+
+export function buildCardInvoiceText({ cardName, cycle, summary, previousTotal }: CardInvoiceTextParams): string {
+  const lines = [
+    `💳 Fatura do *${cardName}* fechou`,
+    `📅 ${shortDate(cycle.start)} a ${shortDate(cycle.end)}`,
+    `💰 Total: ${formatBRL(summary.total)} (${summary.count} ${summary.count === 1 ? "compra" : "compras"})`,
+  ];
+  if (summary.categoryTotals.length) lines.push(categoriesLine(summary.categoryTotals));
+  if (summary.installmentCount > 0) lines.push(`📦 Parcelas neste ciclo: ${summary.installmentCount} (${formatBRL(summary.installmentTotal)})`);
+  if (previousTotal !== undefined && previousTotal > 0) lines.push(`📊 Fatura anterior: ${formatBRL(previousTotal)} (${changeText(summary.total, previousTotal)})`);
+  return lines.join("\n");
+}
+
+// ---- rotina: quem fecha hoje e o registro de "fatura enviada" (RN06) -------------------------------------------
+
+export interface ClosingCard {
+  id: number;
+  from_number: string;
+  name: string;
+  closing_day: number;
+}
+
+// cartoes (de todos os numeros) cujo fechamento EFETIVO cai nesta data -- com o dia vigente agora (RN09)
+export function listCardsClosingOn(date: string): ClosingCard[] {
+  const rows = db
+    .prepare(`SELECT id, from_number, name, closing_day FROM payment_methods WHERE closing_day IS NOT NULL ORDER BY from_number, name`)
+    .all() as unknown as ClosingCard[];
+  return rows.filter((r) => isValidClosingDay(r.closing_day) && isClosingDate(r.closing_day, date));
+}
+
+export const invoiceSentKey = (fromNumber: string, paymentMethodId: number, closingDate: string) => `fatura:${fromNumber}:${paymentMethodId}:${closingDate}`;
+
+export function wasInvoiceSent(fromNumber: string, paymentMethodId: number, closingDate: string): boolean {
+  return db.prepare(`SELECT 1 FROM app_meta WHERE key = ?`).get(invoiceSentKey(fromNumber, paymentMethodId, closingDate)) !== undefined;
+}
+
+export function markInvoiceSent(fromNumber: string, paymentMethodId: number, closingDate: string, now: Date) {
+  db.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES (?, ?)`).run(invoiceSentKey(fromNumber, paymentMethodId, closingDate), now.toISOString());
 }

@@ -8,6 +8,7 @@ import { adminRouter } from "./admin";
 import { dashboardRouter } from "./dashboard";
 import { startReminderScheduler } from "./reminders/scheduler";
 import { startExpenseReportScheduler } from "./expenses/reportScheduler";
+import { startCardInvoiceScheduler } from "./expenses/cardInvoiceScheduler";
 import { startEventReminderScheduler } from "./events/reminderScheduler";
 import { startRecurringExpenseScheduler } from "./expenses/recurringScheduler";
 import { startBillAlertScheduler } from "./bills/scheduler";
@@ -69,6 +70,7 @@ app.listen(config.port, () => {
   console.log(`Servidor rodando na porta ${config.port}`);
   startReminderScheduler();
   startExpenseReportScheduler();
+  startCardInvoiceScheduler();
   startEventReminderScheduler();
   startRecurringExpenseScheduler();
   startBillAlertScheduler();
