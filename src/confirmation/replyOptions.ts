@@ -75,6 +75,19 @@ export function billReplyQuestion(name: string, recurrenceType: BillRecurrence, 
   };
 }
 
+// Card 26: "ja pagou a fatura do cartao?" -- 1 pago, 2 ainda nao (sem pular nem adiar: o "ainda nao" so mantem os avisos seguintes)
+export function invoiceReplyQuestion(cardName: string, withSubject: boolean): ReplyQuestion {
+  return {
+    kind: "bill",
+    text: `Lembrete da fatura do cartão "${cardName}": o cliente já pagou a fatura?`,
+    subject: withSubject ? `fatura do ${cardName}` : undefined,
+    options: [
+      { number: 1, intent: "paid", label: "✅ Já paguei" },
+      { number: 2, intent: "snooze", label: "⏰ Ainda não" },
+    ],
+  };
+}
+
 export type RecurrenceReplyStep = "choose_type" | "duplicate" | "this_month";
 
 export function recurrenceReplyQuestion(step: RecurrenceReplyStep): ReplyQuestion {

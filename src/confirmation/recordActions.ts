@@ -27,6 +27,7 @@ export const RECORD_ACTION_TYPES: readonly string[] = [
   "remove_recurring_expense",
   "remove_bill_alert",
   "remove_card_closing", // aplica na hora (sem pergunta), mas e remocao: numa mensagem com outra pergunta aberta, fica pra depois
+  "remove_card_due", // idem (Card 26)
   // avisos de evento
   "add_event_reminder",
   "remove_event_reminder",

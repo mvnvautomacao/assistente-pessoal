@@ -5,6 +5,7 @@ import { DailyJob, registerDailyJob } from "../scheduler/dailyJobs";
 import {
   buildCardInvoiceText,
   getCardInvoiceCycle,
+  getCardInvoiceDueDate,
   getCardInvoiceSummary,
   listCardsClosingOn,
   markInvoiceSent,
@@ -47,7 +48,9 @@ export const cardInvoiceJob: DailyJob = {
         const summary = getCardInvoiceSummary(card.from_number, card.id, cycle);
         if (summary.count === 0) continue; // RN07: ciclo sem gasto fica em silencio e nao e falha
         const previous = getCardInvoiceSummary(card.from_number, card.id, previousInvoiceCycle(card.closing_day, cycle));
-        await sendText(card.from_number, buildCardInvoiceText({ cardName: card.name, cycle, summary, previousTotal: previous.total }));
+        // Card 26: com dia de vencimento, o resumo diz quando a fatura vence
+        const dueDate = card.due_day !== null ? getCardInvoiceDueDate(card.closing_day, card.due_day, runDate) : null;
+        await sendText(card.from_number, buildCardInvoiceText({ cardName: card.name, cycle, summary, previousTotal: previous.total, dueDate }));
         markInvoiceSent(card.from_number, card.id, runDate, now);
         items++;
       } catch (err) {

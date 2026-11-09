@@ -114,7 +114,21 @@ import {
   getCardClosingDay,
   isValidClosingDay,
   setCardClosingDay,
+  DUE_ASK_CARD_TEXT,
+  DUE_DAY_INVALID_TEXT,
+  cardDueNotSetText,
+  cardDueRemovedText,
+  cardDueSavedText,
+  classifyInvoicePaidReply,
+  getCardDueDay,
+  invoiceNotYetText,
+  invoicePaidDoneText,
+  invoicePaidQuestionAgain,
+  invoicePaidRepeatText,
+  markCardInvoicePaid,
+  setCardDueDay,
 } from "./expenses/cardInvoice";
+import { advanceInvoicePaid, getPendingInvoicePaid, PendingInvoicePaid } from "./expenses/pendingInvoicePaid";
 import { setLastShownExpenses, getLastShownExpenses, getLastShownLabel, clearLastShownExpenses } from "./expenses/listCache";
 import { setPendingListChoice, getPendingListChoice, clearPendingListChoice } from "./expenses/pendingListChoice";
 import {
@@ -360,7 +374,7 @@ import {
   truncateText,
   type ReplySource,
 } from "./confirmation/replyConfirm";
-import { billReplyQuestion, deleteReplyQuestion, previewReplyQuestion, recurrenceReplyQuestion, type ReplyQuestion } from "./confirmation/replyOptions";
+import { billReplyQuestion, deleteReplyQuestion, invoiceReplyQuestion, previewReplyQuestion, recurrenceReplyQuestion, type ReplyQuestion } from "./confirmation/replyOptions";
 import { recordMessage } from "./activity/messageCounts";
 import { isRateLimited, recordMessageAndCheckLimit } from "./access/rateLimit";
 import { shouldAlertOwner } from "./access/ownerAlert";
@@ -668,7 +682,9 @@ Você pode dizer qual usou na hora de registrar o gasto, tipo "50 no mercado no 
 
 Se não disser nada, eu uso a sua forma padrão. Pra definir ou mudar qual é a padrão: "meu pagamento padrão é pix"
 
-💳 Fatura do cartão: me diga o dia em que ele fecha, tipo "o cartão Nubank fecha dia 10". Nesse dia, às 21h, te mando o resumo da fatura que fechou (do dia seguinte ao fechamento anterior até o dia do fechamento), com o total, as categorias e as parcelas. Pra parar: "tira o fechamento do Nubank". Também dá pra mudar na página de formas de pagamento do painel.`;
+💳 Fatura do cartão: me diga o dia em que ele fecha, tipo "o cartão Nubank fecha dia 10". Nesse dia, às 21h, te mando o resumo da fatura que fechou (do dia seguinte ao fechamento anterior até o dia do fechamento), com o total, as categorias e as parcelas. Pra parar: "tira o fechamento do Nubank". Também dá pra mudar na página de formas de pagamento do painel.
+
+📆 Vencimento: "o cartão Nubank vence dia 17". Te aviso às 9h, 2 dias antes, na véspera e no dia do vencimento (com o valor, se o fechamento estiver cadastrado), até você responder *1 ✅ Já paguei*. Marcar como paga não lança gasto nenhum. Pra parar: "tira o vencimento do Nubank".`;
     default:
       return null;
   }
@@ -979,6 +995,7 @@ const OPTION_QUESTION_KINDS: ReadonlySet<string> = new Set([
   "edit_reminder",
   "edit_recurring",
   "edit_bill_alert",
+  "invoice_paid",
 ]);
 
 function hasOpenReplyQuestion(from: string): boolean {
@@ -1365,6 +1382,12 @@ async function resolveOpenPendings(from: string, text: string): Promise<boolean>
     if (pendingBillCheckin) {
       // devolve false quando a mensagem nao e pra ele (ex: "desfaz isso"): segue o fluxo normal
       if (await resolveBillCheckinAnswer(from, pendingBillCheckin, text)) return true;
+    }
+
+    // Card 26: "ja pagou a fatura?" -- depois do aviso de conta fixa (fila do Card 21: uma pergunta por vez)
+    const pendingInvoicePaid = getPendingInvoicePaid(from);
+    if (pendingInvoicePaid) {
+      if (await resolveInvoicePaidAnswer(from, pendingInvoicePaid, text)) return true;
     }
 
     const pendingReceipt = getPendingReceiptConfirmation(from);
@@ -2173,7 +2196,7 @@ function simplePendings(from: string): Array<[unknown, () => void]> {
 // ha alguma pergunta pendente pra esse numero? (nao descarta nada)
 function hasOpenPending(from: string): boolean {
   if (getNextPendingExpensePaymentMethod(from) || getNextPendingCategorization(from) || getNextPendingCompletion(from)) return true;
-  if (getPendingBillCheckin(from)) return true;
+  if (getPendingBillCheckin(from) || getPendingInvoicePaid(from)) return true;
   return simplePendings(from).some(([state]) => Boolean(state));
 }
 
@@ -5740,7 +5763,55 @@ async function resolveBillCheckinAnswer(from: string, pending: PendingBillChecki
 // terminou o aviso da vez: se havia outros esperando na fila, o proximo vira o da vez e a lista dele sai de novo
 async function moveToNextBillCheckin(from: string) {
   const next = advanceBillCheckin(from);
-  if (next) await sendText(from, buildBillAlertQuestion(next));
+  if (next) {
+    await sendText(from, buildBillAlertQuestion(next));
+    return;
+  }
+  // acabaram os avisos de conta: se ha um "ja pagou a fatura?" esperando, ele vira o da vez e a pergunta sai de novo (Card 26, RN09)
+  const invoice = getPendingInvoicePaid(from);
+  if (invoice) await sendText(from, invoicePaidQuestionAgain(invoice.head.cardName, invoice.head.dueDate));
+}
+
+// Card 26: resposta ao lembrete da fatura do cartao (rotina fatura_vencimento). 1 = paga (so registra; NAO lanca gasto nem mexe em saldo, RN07),
+// 2 = continua em aberto (os avisos seguintes saem normalmente, RN08). Resposta ambigua repete a pergunta; o Card 24 tenta entender frase livre e
+// audio ("ja paguei a fatura") e pede confirmacao. Devolve false quando a mensagem nao e pra esta pergunta (o fluxo normal segue).
+async function resolveInvoicePaidAnswer(from: string, pending: PendingInvoicePaid, answerText: string): Promise<boolean> {
+  if (isUndoText(answerText)) return false;
+  const item = pending.head;
+  const method = getPaymentMethodById(from, item.paymentMethodId);
+  if (!method) {
+    logActivity(from, "card_invoice_due", `cartao apagado antes da resposta: ${item.cardName}`);
+    await sendText(from, `O cartão "${item.cardName}" não existe mais, então deixei a fatura de lado.`);
+    await moveToNextInvoicePaid(from);
+    return true;
+  }
+  const reply = classifyInvoicePaidReply(answerText);
+  if (reply === "unclear") {
+    await handleNotUnderstood(from, answerText, invoicePaidRepeatText(method.name), {
+      activity: "card_invoice_due",
+      label: `fatura do ${method.name}`,
+      kind: "question",
+      keepPending: true,
+      minWords: 1,
+      reply: invoiceReplyQuestion(method.name, pending.queued.length > 0),
+    });
+    return true;
+  }
+  if (reply === "paid") {
+    markCardInvoicePaid(from, item.paymentMethodId, item.dueDate);
+    logActivity(from, "card_invoice_due", `fatura paga: ${method.name} (vence ${item.dueDate})`);
+    await sendText(from, invoicePaidDoneText(method.name));
+  } else {
+    logActivity(from, "card_invoice_due", `fatura ainda em aberto: ${method.name} (vence ${item.dueDate})`);
+    await sendText(from, invoiceNotYetText(method.name, item.type));
+  }
+  await moveToNextInvoicePaid(from);
+  return true;
+}
+
+async function moveToNextInvoicePaid(from: string) {
+  const next = advanceInvoicePaid(from);
+  if (next) await sendText(from, invoicePaidQuestionAgain(next.cardName, next.dueDate));
 }
 
 // pedidos que mantem a lista numerada da agenda (a consulta e as acoes por numero sobre evento e lembrete)
@@ -5975,6 +6046,41 @@ async function handleInterpretation(from: string, interpretation: Interpretation
       setCardClosingDay(from, card.id, day);
       logActivity(from, "set_card_closing", `fechamento do cartao "${card.name}" agora e dia ${day}`);
       await sendText(from, cardClosingSavedText(card.name, day));
+      break;
+    }
+    // Card 26: dia de vencimento do cartao (mesmas regras do fechamento: so cartao existente, 1 a 31)
+    case "set_card_due": {
+      const day = interpretation.day_of_month;
+      if (!isValidClosingDay(day)) {
+        logActivity(from, "set_card_due", `dia de vencimento invalido (${day ?? "vazio"})`);
+        await sendText(from, DUE_DAY_INVALID_TEXT);
+        break;
+      }
+      if (!interpretation.payment_method?.trim()) {
+        await sendText(from, DUE_ASK_CARD_TEXT);
+        break;
+      }
+      const card = await findCardOrExplain(from, interpretation.payment_method, "set_card_due");
+      if (!card) break;
+      setCardDueDay(from, card.id, day);
+      logActivity(from, "set_card_due", `vencimento do cartao "${card.name}" agora e dia ${day}`);
+      await sendText(from, cardDueSavedText(card.name, day, getCardClosingDay(from, card.id) !== null));
+      break;
+    }
+    case "remove_card_due": {
+      if (!interpretation.payment_method?.trim()) {
+        await sendText(from, DUE_ASK_CARD_TEXT);
+        break;
+      }
+      const card = await findCardOrExplain(from, interpretation.payment_method, "remove_card_due");
+      if (!card) break;
+      if (getCardDueDay(from, card.id) === null) {
+        await sendText(from, cardDueNotSetText(card.name));
+        break;
+      }
+      setCardDueDay(from, card.id, null);
+      logActivity(from, "remove_card_due", `vencimento do cartao "${card.name}" removido`);
+      await sendText(from, cardDueRemovedText(card.name));
       break;
     }
     case "remove_card_closing": {

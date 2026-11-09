@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  classifyInvoicePaidReply,
   getCardDueDay,
   getCardInvoiceDueDate,
   getDueDays,
@@ -133,4 +134,10 @@ test("getOpenInvoices sem fechamento: proxima data do dia de vencimento, sem val
   assert.deepEqual(getOpenInvoices(a, "2026-10-21"), []);
   assert.equal(getOpenInvoices(a, "2026-11-16")[0].dueDate, "2026-11-17");
   assert.deepEqual(getOpenInvoices(b, "2026-10-15"), []);
+});
+
+test("classifyInvoicePaidReply: 1/2, frases claras; 3 e 'pular' nao existem aqui", () => {
+  for (const text of ["1", "um", "já paguei", "paguei", "sim", "pago"]) assert.equal(classifyInvoicePaidReply(text), "paid", text);
+  for (const text of ["2", "dois", "ainda não", "não", "nao paguei"]) assert.equal(classifyInvoicePaidReply(text), "not_yet", text);
+  for (const text of ["3", "pular", "talvez", "já paguei a fatura", ""]) assert.equal(classifyInvoicePaidReply(text), "unclear", text);
 });

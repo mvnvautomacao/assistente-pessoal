@@ -38,6 +38,9 @@ export function expiredNoticeText(expired: Pick<ExpiredPending, "kind" | "label"
   if (expired.kind === "bill_checkin") {
     return `⌛ A pergunta sobre "${expired.label ?? "a conta"}" expirou e eu não registrei nada. Volto a te avisar amanhã.`;
   }
+  if (expired.kind === "invoice_paid") {
+    return `⌛ A pergunta sobre a "${expired.label ?? "fatura do cartão"}" expirou e eu não registrei nada.`;
+  }
   if (LIST_KINDS.has(expired.kind)) {
     return `⌛ A lista de opções expirou (passaram mais de ${TTL_MINUTES} minutos). Me diz de novo o que você quer fazer, ex: "muda o mercado pra 40".`;
   }

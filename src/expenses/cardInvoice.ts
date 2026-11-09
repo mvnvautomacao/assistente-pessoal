@@ -2,6 +2,7 @@
 // com closing_day cadastrado -- a escolha e do cliente, sem validacao pelo nome. Datas sempre como texto YYYY-MM-DD (timeSP.ts).
 import { db } from "../db";
 import { formatBRL } from "../confirmation/preview";
+import { classifyBillCheckinReply } from "../bills/checkinReply";
 import { addDaysToDateString, effectiveDayOfMonth } from "../timeSP";
 import { findPaymentMethodByName, findPaymentMethodMentionedIn, listPaymentMethods, NamedTotal, PaymentMethod } from "./service";
 
@@ -192,14 +193,15 @@ export interface CardInvoiceTextParams {
   cycle: InvoiceCycle;
   summary: CardInvoiceSummary;
   previousTotal?: number; // total da fatura anterior do mesmo cartao; so aparece quando > 0 (RN11)
+  dueDate?: string | null; // vencimento desta fatura, quando o cartao tem dia de vencimento (Card 26)
 }
 
-export function buildCardInvoiceText({ cardName, cycle, summary, previousTotal }: CardInvoiceTextParams): string {
-  const lines = [
-    `💳 Fatura do *${cardName}* fechou`,
-    `📅 ${shortDate(cycle.start)} a ${shortDate(cycle.end)}`,
-    `💰 Total: ${formatBRL(summary.total)} (${summary.count} ${summary.count === 1 ? "compra" : "compras"})`,
-  ];
+export function buildCardInvoiceText({ cardName, cycle, summary, previousTotal, dueDate }: CardInvoiceTextParams): string {
+  const lines = [`💳 Fatura do *${cardName}* fechou`, `📅 ${shortDate(cycle.start)} a ${shortDate(cycle.end)}`];
+  if (dueDate) lines.push(`📆 Vence dia ${shortDate(dueDate)}`);
+  lines.push(
+    `💰 Total: ${formatBRL(summary.total)} (${summary.count} ${summary.count === 1 ? "compra" : "compras"})`
+  );
   if (summary.categoryTotals.length) lines.push(categoriesLine(summary.categoryTotals));
   if (summary.installmentCount > 0) lines.push(`📦 Parcelas neste ciclo: ${summary.installmentCount} (${formatBRL(summary.installmentTotal)})`);
   if (previousTotal !== undefined && previousTotal > 0) lines.push(`📊 Fatura anterior: ${formatBRL(previousTotal)} (${changeText(summary.total, previousTotal)})`);
@@ -213,12 +215,13 @@ export interface ClosingCard {
   from_number: string;
   name: string;
   closing_day: number;
+  due_day: number | null;
 }
 
 // cartoes (de todos os numeros) cujo fechamento EFETIVO cai nesta data -- com o dia vigente agora (RN09)
 export function listCardsClosingOn(date: string): ClosingCard[] {
   const rows = db
-    .prepare(`SELECT id, from_number, name, closing_day FROM payment_methods WHERE closing_day IS NOT NULL ORDER BY from_number, name`)
+    .prepare(`SELECT id, from_number, name, closing_day, due_day FROM payment_methods WHERE closing_day IS NOT NULL ORDER BY from_number, name`)
     .all() as unknown as ClosingCard[];
   return rows.filter((r) => isValidClosingDay(r.closing_day) && isClosingDate(r.closing_day, date));
 }
@@ -360,4 +363,75 @@ export function getOpenInvoices(fromNumber: string, today: string): OpenInvoice[
 export function listNumbersWithDueDay(): string[] {
   const rows = db.prepare(`SELECT DISTINCT from_number FROM payment_methods WHERE due_day IS NOT NULL ORDER BY from_number`).all() as unknown as { from_number: string }[];
   return rows.map((r) => r.from_number);
+}
+
+// ---- textos do vencimento (Card 26) ------------------------------------------------------------------------------
+
+export const DUE_DAY_INVALID_TEXT = "O dia de vencimento precisa ser um número de 1 a 31.";
+export const DUE_ASK_CARD_TEXT = 'Qual cartão? Me diga, ex: "o cartão Nubank vence dia 17".';
+
+export function cardDueSavedText(cardName: string, day: number, hasClosing: boolean): string {
+  const noClosing = hasClosing
+    ? ""
+    : `\nVou te lembrar do vencimento, mas sem o valor da fatura. Pra eu mostrar o valor, cadastre também o fechamento: "o cartão ${cardName} fecha dia 10".`;
+  return `✅ Vencimento do cartão *${cardName}* salvo: dia ${day}. Te aviso 2 dias antes, na véspera e no dia.${noClosing}`;
+}
+
+export const cardDueRemovedText = (cardName: string) => `✅ Pronto, não vou mais te lembrar do vencimento da fatura do *${cardName}*.`;
+export const cardDueNotSetText = (cardName: string) => `O cartão *${cardName}* não tem dia de vencimento cadastrado.`;
+
+// qual aviso: 2 dias antes, vespera, no dia ou o unico de atraso (ate 3 dias depois)
+export type DueReminderType = "d2" | "d1" | "d0" | "late";
+
+export const INVOICE_PAID_OPTIONS = "1 ✅ Já paguei\n2 ⏰ Ainda não";
+
+export interface InvoiceReminderParams {
+  cardName: string;
+  dueDate: string;
+  closingDate: string | null;
+  total: number | null;
+  type: DueReminderType;
+}
+
+export function buildInvoiceReminderText({ cardName, dueDate, closingDate, total, type }: InvoiceReminderParams): string {
+  const due = shortDate(dueDate);
+  const head =
+    type === "d2"
+      ? `💳 A fatura do *${cardName}* vence em 2 dias (${due})`
+      : type === "d1"
+        ? `💳 A fatura do *${cardName}* vence amanhã (${due})`
+        : type === "d0"
+          ? `🔔 A fatura do *${cardName}* vence HOJE (${due}).`
+          : `⚠️ A fatura do *${cardName}* venceu em ${due} e ainda está em aberto.`;
+  const lines = [head];
+  if (total !== null && total > 0) lines.push(`💰 ${formatBRL(total)}${closingDate ? ` (fechada em ${shortDate(closingDate)})` : ""}`);
+  lines.push("Já pagou?", INVOICE_PAID_OPTIONS);
+  return lines.join("\n");
+}
+
+// a pergunta de novo (fila: outra pergunta acabou de ser resolvida e esta vira a da vez)
+export const invoicePaidQuestionAgain = (cardName: string, dueDate: string) =>
+  `Sobre a fatura do *${cardName}* (vence ${shortDate(dueDate)}): já pagou?\n${INVOICE_PAID_OPTIONS}`;
+
+export const invoicePaidRepeatText = (cardName: string) => `Não entendi 🤔 Sobre a fatura do *${cardName}*, responde *1* ou *2*:\n${INVOICE_PAID_OPTIONS}`;
+
+export const invoicePaidDoneText = (cardName: string) => `✅ Fatura do *${cardName}* marcada como paga. Não te aviso mais dela.`;
+
+// "2 ainda nao": a fatura continua em aberto; diz o que ainda vem (RN08)
+export function invoiceNotYetText(cardName: string, type: DueReminderType): string {
+  const next =
+    type === "d2" || type === "d1"
+      ? "Te lembro de novo amanhã."
+      : type === "d0"
+        ? "Se ela passar do vencimento sem pagamento, te aviso mais uma vez."
+        : "Não vou mais te avisar dela.";
+  return `Combinado, a fatura do *${cardName}* continua em aberto. ${next}`;
+}
+
+export type InvoicePaidReply = "paid" | "not_yet" | "unclear";
+
+// leitura exata da resposta (numero ou frase clara), com o vocabulario do "ja pagou?" das contas fixas; "3"/"pular" nao existe aqui
+export function classifyInvoicePaidReply(text: string): InvoicePaidReply {
+  const reply = classifyBillCheckinReply(text);
+  return reply === "paid" ? "paid" : reply === "snooze" ? "not_yet" : "unclear";
 }

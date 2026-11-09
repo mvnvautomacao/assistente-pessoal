@@ -3,7 +3,7 @@ import { test, TestContext } from "node:test";
 import assert from "node:assert/strict";
 import * as whatsappClient from "../../src/whatsapp/client";
 import { ensureUserSeeded, getOrCreateCategory, getOrCreatePaymentMethod, insertExpense } from "../../src/expenses/service";
-import { buildCardInvoiceText, setCardClosingDay, wasInvoiceSent } from "../../src/expenses/cardInvoice";
+import { buildCardInvoiceText, setCardClosingDay, setCardDueDay, wasInvoiceSent } from "../../src/expenses/cardInvoice";
 import { cardInvoiceRunDates, CARD_INVOICE_JOB_NAME, startCardInvoiceScheduler } from "../../src/expenses/cardInvoiceScheduler";
 import { resetDailyJobsForTests, runDueDailyJobs } from "../../src/scheduler/dailyJobs";
 import { getJobRun, resetJobRunsForTests } from "../../src/scheduler/jobRuns";
@@ -293,4 +293,23 @@ test("numero bloqueado: sendText nao entrega e a rotina segue (mesma regra de ac
   await runDueDailyJobs(at("2026-10-10T21:00:00-03:00"));
   assert.equal(delivered.length, 0, "nada chega na Evolution API pra numero bloqueado");
   assert.equal(getJobRun(CARD_INVOICE_JOB_NAME, "2026-10-10")?.status, "done");
+});
+
+test("Card 26: com dia de vencimento, o resumo da fatura traz a linha 'Vence dia'; sem vencimento, nada muda", async (t) => {
+  const { sent } = setup(t);
+  const a = user();
+  const nubank = card(a, "Nubank", 10);
+  setCardDueDay(a, nubank.id, 17);
+  const roxo = card(a, "Roxo", 25);
+  setCardDueDay(a, roxo.id, 5);
+  spend(a, nubank.id, 50, "2026-10-01");
+  spend(a, roxo.id, 30, "2026-10-01");
+  await runDueDailyJobs(at("2026-10-10T21:00:00-03:00"));
+  assert.equal(textsOf(sent, a)[0], "💳 Fatura do *Nubank* fechou\n📅 11/09 a 10/10\n📆 Vence dia 17/10\n💰 Total: R$ 50,00 (1 compra)\n🏷️ Mercado R$ 50,00");
+  await runDueDailyJobs(at("2026-10-25T21:00:00-03:00"));
+  assert.match(textsOf(sent, a)[1], /^💳 Fatura do \*Roxo\* fechou\n📅 26\/09 a 25\/10\n📆 Vence dia 05\/11\n💰/);
+  setCardDueDay(a, nubank.id, null);
+  spend(a, nubank.id, 10, "2026-10-20");
+  await runDueDailyJobs(at("2026-11-10T21:00:00-03:00"));
+  assert.doesNotMatch(textsOf(sent, a)[2], /Vence/);
 });

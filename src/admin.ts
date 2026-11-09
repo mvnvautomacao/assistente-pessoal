@@ -158,6 +158,7 @@ const JOB_LABEL: Record<string, string> = {
   relatorio_semanal: "Relatório semanal (9h)",
   relatorio_mensal: "Relatório mensal (18h)",
   fatura_cartao: "Fatura do cartão (21h, no fechamento)",
+  fatura_vencimento: "Vencimento da fatura (9h)",
   limpeza_log: "Limpeza do log de atividade (3h)",
 };
 const JOB_STATUS_LABEL: Record<string, string> = { done: "concluída", running: "em andamento", failed: "falhou", missed: "perdida" };
@@ -248,6 +249,9 @@ const TYPE_LABEL: Record<string, string> = {
   set_default_payment: "💳 Pagamento padrão",
   set_card_closing: "💳 Fechamento do cartão",
   remove_card_closing: "💳 Fechamento do cartão removido",
+  set_card_due: "📆 Vencimento do cartão",
+  remove_card_due: "📆 Vencimento do cartão removido",
+  card_invoice_due: "📆 Lembrete da fatura",
   expense_report: "💰 Resumo de gastos",
   set_report_day: "📆 Dia do relatório",
   set_budget: "🎯 Orçamento definido",
