@@ -7,6 +7,7 @@ import { formatIncomeList, MAX_INCOME_LIST } from "../confirmation/incomePreview
 import { DEFAULT_RECENT_LIST, MAX_PERIOD_LIST, MAX_RECENT_LIST, formatExpenseList } from "../confirmation/listFormat";
 import { getIncomeSummaryBetween, listIncomesBetween } from "../incomes/service";
 import { getRangeBalance } from "./balance";
+import { limitAvailableText } from "./cardLimit";
 import { currentMonthRange, DateRange, RangeParams, resolveQueryRange, singleDayRange } from "./queryRange";
 import { ExpenseFilters, filterLabel, filterPhrase, hasAnyFilter, resolveExpenseFilters } from "./queryFilters";
 import { buildExpenseReportText } from "./reportText";
@@ -204,12 +205,18 @@ export function runBalance(from: string, params: RangeParams, today: string = no
   const range = resolved.range ?? currentMonthRange(today);
   // regra: gasto no Pix/dinheiro (e sem forma de pagamento) abate das entradas; gasto no cartao so abate do
   // limite do cartao (se o usuario informou um -- sem limite, so mostra quanto foi gasto no cartao)
-  const bal = getRangeBalance(from, range.start, range.end);
+  const bal = getRangeBalance(from, range.start, range.end, today);
   const balanceEmoji = bal.balance >= 0 ? "✅" : "🔻";
+  // o limite e sempre o de hoje (Card 28, RN07): num periodo que nao inclui hoje, a linha diz "(agora)"
+  const nowNote = today >= range.start && today < range.end ? "" : " (agora)";
   const cardLines =
     bal.spentCard > 0 || bal.cards.length
       ? `\n\n💳 No cartão: ${formatBRL(bal.spentCard)} (não abate do saldo)` +
-        bal.cards.map((c) => `\n   • ${c.name}: limite disponível ${formatBRL(c.available)} de ${formatBRL(c.limit)}`).join("")
+        bal.cards
+          .map((c) =>
+            c.available >= 0 ? `\n   • ${c.name}: limite disponível${nowNote} ${limitAvailableText(c)}` : `\n   • ${c.name}${nowNote}: ${limitAvailableText(c)}`
+          )
+          .join("")
       : "";
   const log = `${range.label}: entradas ${formatBRL(bal.incomeTotal)}, gastos (pix/dinheiro) ${formatBRL(bal.spentNonCard)}, saldo ${formatBRL(bal.balance)}`;
   const text = `📊 Saldo — ${range.label}\n\n💵 Entradas: ${formatBRL(bal.incomeTotal)}\n💰 Gastos (Pix/dinheiro): ${formatBRL(bal.spentNonCard)}\n${balanceEmoji} Saldo: ${formatBRL(bal.balance)}${cardLines}`;

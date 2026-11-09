@@ -226,6 +226,7 @@ test("painel inicial: mostra entradas e saldo (Pix/dinheiro), e limite do cartao
     html = await (await fetch(`${baseUrl}/dashboard`, { headers: authHeaders(S) })).text();
     assert.ok(html.includes("Limite disponível — Cartão de crédito"));
     assert.ok(html.includes("1.300,00")); // 2000 - 700
+    assert.ok(html.includes("pelo mês (agora)"), "sem fechamento: calculo pelo mes (Card 28)");
     assert.ok(html.includes("2.800,00")); // saldo inalterado
 
     // campo vazio remove o limite

@@ -35,10 +35,15 @@ test("saldo: Pix/dinheiro/sem forma abatem das entradas; cartao NAO abate, so do
   assert.equal(b.cards.length, 0);
 
   setPaymentMethodLimit(A, card.id, 2000);
-  b = getMonthBalance(A, MONTH);
+  // Card 28: o limite e o de HOJE (RN07); fixando hoje em maio, o cartao sem fechamento usa os gastos do mes civil de maio
+  b = getMonthBalance(A, MONTH, `${MONTH}-20`);
   assert.equal(b.balance, 2750); // continua igual
+  assert.equal(b.cards[0].mode, "calendar");
   assert.equal(b.cards.length, 1);
   assert.equal(b.cards[0].available, 1300); // 2000 - 700
+  // em junho (hoje), o limite e o de junho: a compra de maio nao ocupa mais (sem fechamento cadastrado nao ha como saber do ciclo)
+  assert.equal(getMonthBalance(A, MONTH, "2026-06-10").cards[0].available, 2000);
+  assert.equal(getMonthBalance(A, MONTH, "2026-06-10").spentCard, 700, "spentCard e do periodo consultado (RN08)");
 
   setPaymentMethodLimit(A, card.id, null); // remover o limite some de novo
   assert.equal(getMonthBalance(A, MONTH).cards.length, 0);

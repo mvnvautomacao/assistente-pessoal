@@ -286,7 +286,7 @@ expensesRouter.get("/dashboard", (req, res) => {
   const cardLimitCards = balance.cards
     .map(
       (c) => `
-    <div class="card"><div class="label">Limite disponível — ${escapeHtml(c.name)}</div><div class="value" style="color:var(--${c.available >= 0 ? "good" : "danger"}, inherit)">${formatMoney(c.available)}</div><div class="label" style="margin-top:4px">de ${formatMoney(c.limit)} · usado ${formatMoney(c.spent)}</div></div>`
+    <div class="card"><div class="label">Limite disponível — ${escapeHtml(c.name)}</div><div class="value" style="color:var(--${c.available >= 0 ? "good" : "danger"}, inherit)">${formatMoney(c.available)}</div><div class="label" style="margin-top:4px">de ${formatMoney(c.limit)} · usado ${formatMoney(c.spent)} · ${c.mode === "invoice" ? "pela fatura" : "pelo mês"} (agora)</div></div>`
     )
     .join("");
 
