@@ -190,6 +190,7 @@ export function deletePaymentMethod(fromNumber: string, id: number): boolean {
     id,
     fromNumber
   );
+  db.prepare(`DELETE FROM card_invoice_payments WHERE payment_method_id = ? AND from_number = ?`).run(id, fromNumber); // Card 26
   db.prepare(`DELETE FROM payment_methods WHERE id = ? AND from_number = ?`).run(id, fromNumber);
   return true;
 }

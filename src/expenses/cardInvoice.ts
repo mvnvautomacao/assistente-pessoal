@@ -232,3 +232,132 @@ export function wasInvoiceSent(fromNumber: string, paymentMethodId: number, clos
 export function markInvoiceSent(fromNumber: string, paymentMethodId: number, closingDate: string, now: Date) {
   db.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES (?, ?)`).run(invoiceSentKey(fromNumber, paymentMethodId, closingDate), now.toISOString());
 }
+
+// ==== Card 26: dia de vencimento da fatura e o "ja paguei" ======================================================
+
+// grava (1 a 31) ou limpa (null) o dia de vencimento. Mesmas regras do fechamento (1 a 31, so do proprio numero).
+export function setCardDueDay(fromNumber: string, paymentMethodId: number, day: number | null): boolean {
+  if (day !== null && !isValidClosingDay(day)) return false;
+  const result = db.prepare(`UPDATE payment_methods SET due_day = ? WHERE id = ? AND from_number = ?`).run(day, paymentMethodId, fromNumber);
+  return result.changes === 1;
+}
+
+export function getCardDueDay(fromNumber: string, paymentMethodId: number): number | null {
+  const row = db.prepare(`SELECT due_day FROM payment_methods WHERE id = ? AND from_number = ?`).get(paymentMethodId, fromNumber) as
+    | { due_day: number | null }
+    | undefined;
+  return row?.due_day ?? null;
+}
+
+// dia de vencimento de cada forma de pagamento do numero (so as que tem), pro painel
+export function getDueDays(fromNumber: string): Map<number, number> {
+  const rows = db
+    .prepare(`SELECT id, due_day FROM payment_methods WHERE from_number = ? AND due_day IS NOT NULL`)
+    .all(fromNumber) as unknown as { id: number; due_day: number }[];
+  return new Map(rows.map((r) => [r.id, r.due_day]));
+}
+
+// "YYYY-MM" + N meses
+function addMonths(yearMonth: string, months: number): string {
+  const [y, m] = yearMonth.split("-").map(Number);
+  const index = y * 12 + (m - 1) + months;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+}
+
+// RN01: a fatura que fecha em closingDate vence no primeiro dia DEPOIS do fechamento cujo dia seja o dueDay (mes curto: ultimo dia do mes).
+// Vencimento no mesmo dia do fechamento vai pro mes seguinte. closingDay e o dia cadastrado (so documenta de qual fechamento se trata).
+export function getCardInvoiceDueDate(closingDay: number, dueDay: number, closingDate: string): string {
+  void closingDay;
+  const sameMonth = closingDateInMonth(dueDay, closingDate.slice(0, 7));
+  return sameMonth > closingDate ? sameMonth : closingDateInMonth(dueDay, addMonths(closingDate.slice(0, 7), 1));
+}
+
+// sem fechamento cadastrado: o proximo dia (hoje ou depois) cujo dia seja o dueDay, com a mesma regra de mes curto
+export function getNextDueDate(dueDay: number, today: string): string {
+  const thisMonth = closingDateInMonth(dueDay, today.slice(0, 7));
+  return thisMonth >= today ? thisMonth : closingDateInMonth(dueDay, addMonths(today.slice(0, 7), 1));
+}
+
+export function markCardInvoicePaid(fromNumber: string, paymentMethodId: number, dueDate: string): boolean {
+  const result = db
+    .prepare(`INSERT OR IGNORE INTO card_invoice_payments (from_number, payment_method_id, due_date) VALUES (?, ?, ?)`)
+    .run(fromNumber, paymentMethodId, dueDate);
+  return result.changes === 1;
+}
+
+export function isCardInvoicePaid(fromNumber: string, paymentMethodId: number, dueDate: string): boolean {
+  return (
+    db.prepare(`SELECT 1 FROM card_invoice_payments WHERE from_number = ? AND payment_method_id = ? AND due_date = ?`).get(fromNumber, paymentMethodId, dueDate) !==
+    undefined
+  );
+}
+
+// lembretes: ate 2 dias antes do vencimento; o aviso de atraso vale ate 3 dias depois
+export const DUE_REMINDER_DAYS_BEFORE = 2;
+export const DUE_LATE_MAX_DAYS = 3;
+
+export interface OpenInvoice {
+  paymentMethodId: number;
+  cardName: string;
+  dueDate: string;
+  closingDate: string | null; // sem fechamento cadastrado: null (lembrete sem valor)
+  cycle: InvoiceCycle | null;
+  total: number | null; // total atual do ciclo (RN02); null sem fechamento
+}
+
+interface DueCardRow {
+  id: number;
+  name: string;
+  closing_day: number | null;
+  due_day: number;
+}
+
+// datas de vencimento (de uma fatura deste cartao) que caem em [hoje - 3, hoje + 2]; com fechamento, so de fatura ja fechada (F < hoje, RN03)
+function candidateInvoices(card: DueCardRow, today: string): { dueDate: string; closingDate: string | null }[] {
+  const from = addDaysToDateString(today, -DUE_LATE_MAX_DAYS);
+  const to = addDaysToDateString(today, DUE_REMINDER_DAYS_BEFORE);
+  const found = new Map<string, string | null>();
+  const month = today.slice(0, 7);
+  if (isValidClosingDay(card.closing_day)) {
+    for (const offset of [-2, -1, 0]) {
+      const closingDate = closingDateInMonth(card.closing_day, addMonths(month, offset));
+      const dueDate = getCardInvoiceDueDate(card.closing_day, card.due_day, closingDate);
+      if (closingDate < today && dueDate >= from && dueDate <= to) found.set(dueDate, closingDate);
+    }
+  } else {
+    for (const offset of [-1, 0, 1]) {
+      const dueDate = closingDateInMonth(card.due_day, addMonths(month, offset));
+      if (dueDate >= from && dueDate <= to) found.set(dueDate, null);
+    }
+  }
+  return [...found.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([dueDate, closingDate]) => ({ dueDate, closingDate }));
+}
+
+// faturas em aberto do numero com vencimento de hoje - 3 dias ate hoje + 2: nao pagas e, com fechamento, com total > 0 (RN03)
+export function getOpenInvoices(fromNumber: string, today: string): OpenInvoice[] {
+  const cards = db
+    .prepare(`SELECT id, name, closing_day, due_day FROM payment_methods WHERE from_number = ? AND due_day IS NOT NULL ORDER BY name`)
+    .all(fromNumber) as unknown as DueCardRow[];
+  const open: OpenInvoice[] = [];
+  for (const card of cards) {
+    if (!isValidClosingDay(card.due_day)) continue;
+    for (const { dueDate, closingDate } of candidateInvoices(card, today)) {
+      if (isCardInvoicePaid(fromNumber, card.id, dueDate)) continue;
+      let cycle: InvoiceCycle | null = null;
+      let total: number | null = null;
+      if (closingDate && card.closing_day !== null) {
+        cycle = getCardInvoiceCycle(card.closing_day, closingDate);
+        total = getCardInvoiceSummary(fromNumber, card.id, cycle).total;
+        if (total <= 0) continue; // nada a pagar
+      }
+      open.push({ paymentMethodId: card.id, cardName: card.name, dueDate, closingDate, cycle, total });
+    }
+  }
+  return open;
+}
+
+// numeros com pelo menos um cartao com vencimento (a rotina percorre so esses)
+export function listNumbersWithDueDay(): string[] {
+  const rows = db.prepare(`SELECT DISTINCT from_number FROM payment_methods WHERE due_day IS NOT NULL ORDER BY from_number`).all() as unknown as { from_number: string }[];
+  return rows.map((r) => r.from_number);
+}

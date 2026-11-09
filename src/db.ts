@@ -455,6 +455,21 @@ if (!paymentMethodColumns.some((c) => c.name === "credit_limit")) {
 if (!paymentMethodColumns.some((c) => c.name === "closing_day")) {
   db.exec(`ALTER TABLE payment_methods ADD COLUMN closing_day INTEGER`);
 }
+// Card 26: dia de vencimento da fatura (1 a 31, NULL = sem vencimento) e as faturas que o cliente disse que pagou.
+// Marcar como paga NAO lanca gasto nem mexe em saldo/limite: so encerra os lembretes daquela fatura (cartao, vencimento).
+if (!paymentMethodColumns.some((c) => c.name === "due_day")) {
+  db.exec(`ALTER TABLE payment_methods ADD COLUMN due_day INTEGER`);
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS card_invoice_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_number TEXT NOT NULL,
+    payment_method_id INTEGER NOT NULL REFERENCES payment_methods(id),
+    due_date TEXT NOT NULL,
+    paid_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(from_number, payment_method_id, due_date)
+  );
+`);
 // consultas por periodo de um numero (fatura do cartao, relatorios): nao havia indice por (from_number, date)
 db.exec(`CREATE INDEX IF NOT EXISTS idx_expenses_from_date ON expenses (from_number, date)`);
 

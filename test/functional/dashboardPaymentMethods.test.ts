@@ -8,7 +8,7 @@ import {
   setDefaultPaymentMethod,
   getDefaultPaymentMethod,
 } from "../../src/expenses/service";
-import { getCardClosingDay } from "../../src/expenses/cardInvoice";
+import { getCardClosingDay, getCardDueDay } from "../../src/expenses/cardInvoice";
 
 const A = "551100070001";
 const B = "551100070002";
@@ -56,7 +56,7 @@ test("a pagina marca visualmente qual e a forma de pagamento padrao", async () =
     const res = await fetch(`${baseUrl}/dashboard/payment-methods`, { headers: authHeaders(A) });
     const html = await res.text();
     const idx = html.indexOf("Padrao Visivel");
-    const snippet = html.slice(idx, idx + 900);
+    const snippet = html.slice(idx, idx + 1400);
     assert.ok(snippet.includes("Padrão"));
   });
 });
@@ -77,9 +77,9 @@ test("botao 'Tornar padrão' troca a forma de pagamento padrao pelo dashboard", 
 
     const html = await (await fetch(`${baseUrl}/dashboard/payment-methods`, { headers: authHeaders(A) })).text();
     const idxNova = html.indexOf("Nova Padrao");
-    assert.ok(html.slice(idxNova, idxNova + 900).includes("Padrão")); // a nova aparece marcada
+    assert.ok(html.slice(idxNova, idxNova + 1400).includes("Padrão")); // a nova aparece marcada
     const idxAntiga = html.indexOf("Antiga Padrao");
-    assert.ok(html.slice(idxAntiga, idxAntiga + 1000).includes("Tornar padrão")); // a antiga volta a mostrar o botao
+    assert.ok(html.slice(idxAntiga, idxAntiga + 1500).includes("Tornar padrão")); // a antiga volta a mostrar o botao
   });
 });
 
@@ -148,5 +148,36 @@ test("dia de fechamento: salva, mostra, ignora valor invalido e limpa com o camp
 
     await post(A, "");
     assert.equal(getCardClosingDay(A, card.id), null);
+  });
+});
+
+// Card 26: dia de vencimento pelo painel -- mesmas regras do fechamento
+test("dia de vencimento: salva, mostra, ignora valor invalido e limpa com o campo vazio", async () => {
+  await withServer(async (baseUrl, authHeaders) => {
+    ensureUserSeeded(A);
+    ensureUserSeeded(B);
+    const card = getOrCreatePaymentMethod(A, "Cartao Vencimento");
+    const post = (phone: string, value: string) =>
+      fetch(`${baseUrl}/dashboard/payment-methods/${card.id}/due-day`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", ...authHeaders(phone) },
+        body: new URLSearchParams({ due_day: value }),
+        redirect: "manual",
+      });
+    const html = await (await fetch(`${baseUrl}/dashboard/payment-methods`, { headers: authHeaders(A) })).text();
+    assert.ok(html.includes("Dia de vencimento"));
+    assert.equal((await post(A, "17")).status, 302);
+    assert.equal(getCardDueDay(A, card.id), 17);
+    const after = await (await fetch(`${baseUrl}/dashboard/payment-methods`, { headers: authHeaders(A) })).text();
+    assert.ok(after.includes(`name="due_day" placeholder="Sem vencimento" value="17"`));
+    for (const invalid of ["0", "32", "abc", "1.5"]) {
+      await post(A, invalid);
+      assert.equal(getCardDueDay(A, card.id), 17, invalid);
+    }
+    await post(B, "");
+    assert.equal(getCardDueDay(A, card.id), 17, "SEGURANCA: B nao mexe no vencimento de A");
+    await post(A, "");
+    assert.equal(getCardDueDay(A, card.id), null);
+    assert.equal(getCardClosingDay(A, card.id), null, "vencimento nao mexe no fechamento");
   });
 });
