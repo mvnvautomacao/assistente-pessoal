@@ -98,7 +98,8 @@ export function getCardLimitUsage(fromNumber: string, paymentMethodId: number, t
     cycle = previousInvoiceCycle(card.closing_day, cycle);
     const dueDate = card.due_day !== null ? getCardInvoiceDueDate(card.closing_day, card.due_day, cycle.end) : null;
     if (today > closedInvoiceDeadline(cycle.end, dueDate)) break; // fora da janela: presumida paga (e as mais antigas tambem)
-    if (dueDate && isCardInvoicePaid(fromNumber, card.id, dueDate)) continue; // marcada como paga: deixa de contar na hora
+    // marcada como paga (pelo vencimento; sem vencimento, pelo fechamento): deixa de contar na hora
+    if (isCardInvoicePaid(fromNumber, card.id, dueDate ?? cycle.end)) continue;
     const total = getCardInvoiceSummary(fromNumber, card.id, cycle).total;
     if (total > 0) closedOpen.push({ closingDate: cycle.end, dueDate, total });
   }

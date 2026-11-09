@@ -5,6 +5,7 @@ import { formatBRL } from "../confirmation/preview";
 import { classifyBillCheckinReply } from "../bills/checkinReply";
 import { addDaysToDateString, effectiveDayOfMonth } from "../timeSP";
 import { findPaymentMethodByName, findPaymentMethodMentionedIn, listPaymentMethods, NamedTotal, PaymentMethod } from "./service";
+import { removeCardFromInvoicePaid } from "./pendingInvoicePaid";
 
 export const MIN_CLOSING_DAY = 1;
 export const MAX_CLOSING_DAY = 31;
@@ -18,7 +19,10 @@ export function isValidClosingDay(value: unknown): value is number {
 // grava (1 a 31) ou limpa (null) o dia de fechamento. false = dia invalido ou forma de pagamento que nao e desse numero (RN10).
 export function setCardClosingDay(fromNumber: string, paymentMethodId: number, day: number | null): boolean {
   if (day !== null && !isValidClosingDay(day)) return false;
+  const previous = getCardClosingDay(fromNumber, paymentMethodId);
   const result = db.prepare(`UPDATE payment_methods SET closing_day = ? WHERE id = ? AND from_number = ?`).run(day, paymentMethodId, fromNumber);
+  // o fechamento muda o vencimento da fatura: a pergunta "ja pagou?" aberta falaria de uma fatura que mudou (Card 26)
+  if (result.changes === 1 && previous !== day) removeCardFromInvoicePaid(fromNumber, paymentMethodId);
   return result.changes === 1;
 }
 
@@ -59,11 +63,26 @@ export function findCardForClosing(fromNumber: string, query: string): PaymentMe
   if (!text) return null;
   const exact = findPaymentMethodByName(fromNumber, text) ?? findPaymentMethodMentionedIn(fromNumber, text);
   if (exact) return exact;
-  const core = stripCardWords(text);
-  if (core.length < 3) return null;
-  const containing = listPaymentMethods(fromNumber).filter((m) => normalize(m.name).includes(core));
+  const containing = cardsContaining(fromNumber, text);
   return containing.length === 1 ? containing[0] : null;
 }
+
+function cardsContaining(fromNumber: string, query: string): PaymentMethod[] {
+  const core = stripCardWords(query);
+  if (core.length < 3) return [];
+  return listPaymentMethods(fromNumber).filter((m) => normalize(m.name).includes(core));
+}
+
+// o texto casa com MAIS DE UM cartao ("cartão" com "Cartão de crédito" e "Cartão de débito"): devolve os candidatos pra perguntar qual
+export function ambiguousCards(fromNumber: string, query: string): PaymentMethod[] {
+  const text = query.trim();
+  if (!text || findPaymentMethodByName(fromNumber, text) || findPaymentMethodMentionedIn(fromNumber, text)) return [];
+  const containing = cardsContaining(fromNumber, text);
+  return containing.length > 1 ? containing : [];
+}
+
+export const ambiguousCardText = (query: string, cards: PaymentMethod[]) =>
+  `Achei mais de um cartão com "${query.trim()}": ${cards.map((c) => c.name).join(", ")}. Qual deles? Me manda de novo com o nome, ex: "${cards[0].name}".`;
 
 // ---- textos do cadastro pelo WhatsApp ----------------------------------------------------------------------------
 
@@ -264,7 +283,10 @@ export function markInvoiceSent(fromNumber: string, paymentMethodId: number, clo
 // grava (1 a 31) ou limpa (null) o dia de vencimento. Mesmas regras do fechamento (1 a 31, so do proprio numero).
 export function setCardDueDay(fromNumber: string, paymentMethodId: number, day: number | null): boolean {
   if (day !== null && !isValidClosingDay(day)) return false;
+  const previous = getCardDueDay(fromNumber, paymentMethodId);
   const result = db.prepare(`UPDATE payment_methods SET due_day = ? WHERE id = ? AND from_number = ?`).run(day, paymentMethodId, fromNumber);
+  // trocou ou tirou o vencimento: a pergunta "ja pagou?" aberta deste cartao falaria de outro vencimento -- sai da fila
+  if (result.changes === 1 && previous !== day) removeCardFromInvoicePaid(fromNumber, paymentMethodId);
   return result.changes === 1;
 }
 
@@ -309,6 +331,12 @@ export function markCardInvoicePaid(fromNumber: string, paymentMethodId: number,
     .prepare(`INSERT OR IGNORE INTO card_invoice_payments (from_number, payment_method_id, due_date) VALUES (?, ?, ?)`)
     .run(fromNumber, paymentMethodId, dueDate);
   return result.changes === 1;
+}
+
+// a data que identifica a fatura em card_invoice_payments.due_date: o vencimento; sem dia de vencimento cadastrado, o fechamento (assim a
+// fatura de um cartao sem vencimento tambem pode ser marcada como paga e deixa de ocupar o limite na hora, Card 28)
+export function invoicePaymentDate(card: { closing_day: number; due_day: number | null }, closingDate: string): string {
+  return card.due_day !== null ? getCardInvoiceDueDate(card.closing_day, card.due_day, closingDate) : closingDate;
 }
 
 export function isCardInvoicePaid(fromNumber: string, paymentMethodId: number, dueDate: string): boolean {
@@ -591,6 +619,8 @@ function invoiceQueryBlock(fromNumber: string, card: InvoiceQueryCard, which: In
     if (isCardInvoicePaid(fromNumber, card.id, dueDate)) lines.push(`📆 ${dueDate < today ? "Venceu" : "Vence"} dia ${due} · ✅ paga`);
     else if (dueDate < today) lines.push(`📆 Venceu em ${due} e está em aberto`);
     else lines.push(`📆 Vence dia ${due} · ⏳ em aberto`);
+  } else if (isCardInvoicePaid(fromNumber, card.id, cycle.end)) {
+    lines.push("✅ paga"); // sem vencimento, a fatura e identificada pelo fechamento (invoicePaymentDate)
   }
   return lines.join("\n");
 }
@@ -613,3 +643,32 @@ export function getInvoiceCard(fromNumber: string, paymentMethodId: number): Inv
   if (!row) return null;
   return row.closing_day === null ? { id: row.id, name: row.name, closing_day: null } : (row as InvoiceQueryCard);
 }
+
+// ---- "paguei a fatura do Nubank": marca a ultima fatura fechada como paga, sem lancar nada (Cards 26 e 28) -----------
+
+export interface MarkLastPaidResult {
+  status: "paid" | "already_paid" | "empty";
+  cycle: InvoiceCycle;
+  paymentDate: string;
+  total: number;
+}
+
+export function markLastClosedInvoicePaid(fromNumber: string, card: InvoiceQueryCard, today: string): MarkLastPaidResult {
+  const cycle = getLastClosedInvoiceCycle(card.closing_day, today);
+  const paymentDate = invoicePaymentDate(card, cycle.end);
+  const total = getCardInvoiceSummary(fromNumber, card.id, cycle).total;
+  if (total <= 0) return { status: "empty", cycle, paymentDate, total };
+  if (!markCardInvoicePaid(fromNumber, card.id, paymentDate)) return { status: "already_paid", cycle, paymentDate, total };
+  removeCardFromInvoicePaid(fromNumber, card.id); // a pergunta "ja pagou?" aberta desse cartao ja foi respondida
+  return { status: "paid", cycle, paymentDate, total };
+}
+
+export function markLastPaidText(cardName: string, result: MarkLastPaidResult): string {
+  const closed = shortDate(result.cycle.end);
+  if (result.status === "empty") return `Ainda não tenho uma fatura fechada do *${cardName}* com gastos.`;
+  if (result.status === "already_paid") return `A fatura do *${cardName}* que fechou em ${closed} já estava marcada como paga.`;
+  return `✅ Fatura do *${cardName}* que fechou em ${closed} (${formatBRL(result.total)}) marcada como paga. Não lancei nenhum gasto: as compras dela já estão registradas.`;
+}
+
+export const whichCardToPayText = (cards: InvoiceQueryCard[]) =>
+  `De qual cartão? ${cards.map((c) => c.name).join(", ")}. Ex: "paguei a fatura do ${cards[0].name}".`;

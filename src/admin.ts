@@ -255,6 +255,7 @@ const TYPE_LABEL: Record<string, string> = {
   card_invoice: "🧾 Fatura consultada",
   card_limit: "💳 Limite consultado",
   card_forecast: "🔮 Próximas faturas consultadas",
+  card_invoice_paid: "✅ Fatura marcada como paga",
   expense_report: "💰 Resumo de gastos",
   set_report_day: "📆 Dia do relatório",
   set_budget: "🎯 Orçamento definido",

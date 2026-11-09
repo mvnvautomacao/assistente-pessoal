@@ -131,6 +131,13 @@ import {
   buildCardInvoiceQueryText,
   getInvoiceCard,
   noClosingForQueryText,
+  ambiguousCards,
+  ambiguousCardText,
+  listInvoiceCards,
+  markLastClosedInvoicePaid,
+  markLastPaidText,
+  whichCardToPayText,
+  NO_INVOICE_CARDS_TEXT,
 } from "./expenses/cardInvoice";
 import { buildAllCardsLimitText, buildCardLimitText, getCardLimitUsage, invoiceLimitLine, noLimitText } from "./expenses/cardLimit";
 import { buildAllCardsForecastText, buildCardForecastBlock, FORECAST_MAX_NOTE, forecastOverMax } from "./expenses/cardForecast";
@@ -695,6 +702,8 @@ Se não disser nada, eu uso a sua forma padrão. Pra definir ou mudar qual é a 
 💳 Limite: "qual meu limite do Nubank?" mostra o disponível agora, contando a fatura aberta, as fechadas ainda não pagas e as parcelas futuras (o limite em si é cadastrado no painel).
 
 🔮 Próximas faturas: "quanto vou pagar nas próximas faturas do Nubank?" mostra o que já está comprometido nas faturas seguintes (parcelas lançadas e gastos fixos no cartão), e "fatura de dezembro do Nubank" mostra uma só. Compras novas ainda entram.
+
+✅ Pagou a fatura? "paguei a fatura do Nubank" marca a última que fechou como paga (sem lançar gasto) e libera o limite na hora.
 
 📆 Vencimento: "o cartão Nubank vence dia 17". Te aviso às 9h, 2 dias antes, na véspera e no dia do vencimento (com o valor, se o fechamento estiver cadastrado), até você responder *1 ✅ Já paguei*. Marcar como paga não lança gasto nenhum. Pra parar: "tira o vencimento do Nubank".`;
     default:
@@ -1891,6 +1900,13 @@ async function findCardOrExplain(from: string, query: string | undefined, activi
   }
   const card = findCardForClosing(from, query);
   if (!card) {
+    // "cartão" com "Cartão de crédito" e "Cartão de débito": pergunta qual, em vez de dizer que nao achou
+    const candidates = ambiguousCards(from, query);
+    if (candidates.length) {
+      logActivity(from, activityType, `cartao "${query}" ambiguo (${candidates.length} candidatos)`);
+      await sendText(from, ambiguousCardText(query, candidates));
+      return null;
+    }
     logActivity(from, activityType, `cartao "${query}" nao encontrado`);
     await sendText(from, cardNotFoundText(query, listPaymentMethods(from)));
   }
@@ -5557,7 +5573,9 @@ async function handleLooseCommand(from: string, text: string, awaitingText: bool
   const loose = classifyLooseCommand(text);
   if (!loose || awaitingText) return false;
   if (loose.type === "suggest" && hasOpenPending(from)) return false;
-  cancelAllPendings(from);
+  // consulta somente leitura (Card 27, RN10: "fatura"): responde e deixa as perguntas abertas como estavam
+  const readOnly = loose.type === "action" && loose.action.type === "view" && loose.action.what === "card_invoice";
+  if (!readOnly) cancelAllPendings(from);
   if (loose.type === "suggest") {
     setPendingLooseSuggest(from, loose.options);
     logActivity(from, "help", `frase solta "${text}" -- ${loose.options.length} sugestoes`);
@@ -6115,6 +6133,32 @@ async function handleInterpretation(from: string, interpretation: Interpretation
       }
       logActivity(from, "card_invoice", `consultou a fatura ${which === "last" ? "fechada" : "aberta"} de todos os cartoes`);
       await sendText(from, buildAllCardsInvoiceText(from, which, today, (id) => invoiceLimitLine(from, id, today)));
+      break;
+    }
+    // "paguei a fatura do Nubank": marca a ultima fatura fechada como paga (sem lancar gasto); vale tambem pra cartao sem vencimento
+    case "card_invoice_paid": {
+      const today = spDateString(new Date(Date.now()));
+      let card;
+      if (interpretation.payment_method?.trim()) {
+        const found = await findCardOrExplain(from, interpretation.payment_method, "card_invoice_paid");
+        if (!found) break;
+        const invoiceCard = getInvoiceCard(from, found.id)!;
+        if (invoiceCard.closing_day === null) {
+          await sendText(from, noClosingForQueryText(invoiceCard.name));
+          break;
+        }
+        card = invoiceCard;
+      } else {
+        const cards = listInvoiceCards(from);
+        if (cards.length !== 1) {
+          await sendText(from, cards.length ? whichCardToPayText(cards) : NO_INVOICE_CARDS_TEXT);
+          break;
+        }
+        card = cards[0];
+      }
+      const result = markLastClosedInvoicePaid(from, card, today);
+      logActivity(from, "card_invoice_paid", `fatura do "${card.name}" de ${result.cycle.end}: ${result.status}`);
+      await sendText(from, markLastPaidText(card.name, result));
       break;
     }
     // Card 29: projecao das proximas faturas (o comprometido: parcelas lancadas e fixos previstos), de um cartao citado ou de todos. Somente leitura.

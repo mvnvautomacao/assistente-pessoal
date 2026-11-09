@@ -84,7 +84,9 @@ test("fecha 10, vence 17: avisos em 15, 16 e 17 as 9h com o valor; antes das 9h 
 
   await runDueDailyJobs(nine("2026-10-15"));
   assert.deepEqual(textsOf(sent, a), [`💳 A fatura do *Nubank* vence em 2 dias (17/10)\n💰 R$ 300,00 (fechada em 10/10)\n${OPTIONS}`]);
-  assert.deepEqual(getPendingInvoicePaid(a)?.head, { paymentMethodId: nubank.id, cardName: "Nubank", dueDate: "2026-10-17", type: "d2" });
+  const { askedAt, ...head } = getPendingInvoicePaid(a)!.head;
+  assert.deepEqual(head, { paymentMethodId: nubank.id, cardName: "Nubank", dueDate: "2026-10-17", type: "d2" });
+  assert.equal(typeof askedAt, "number", "cada pergunta guarda quando foi feita (validade propria)");
 
   spend(a, nubank.id, 50, "2026-10-08"); // lancado depois: o valor reflete o total atual (RN02)
   await runDueDailyJobs(nine("2026-10-16"));
