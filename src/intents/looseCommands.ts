@@ -10,7 +10,7 @@ export type LooseAction =
   | { type: "edit"; target: LooseTarget; field?: LooseField }
   | { type: "delete"; target: LooseTarget }
   | { type: "ask_date" } // "Data de quê? 1 Gasto 2 Evento 3 Lembrete"
-  | { type: "view"; what: "expenses" | "agenda" | "reminders" | "categories" | "payment_methods" | "incomes" }
+  | { type: "view"; what: "expenses" | "agenda" | "reminders" | "categories" | "payment_methods" | "incomes" | "card_invoice" }
   | { type: "hint"; text: string }; // explicacao curta (ex: como criar uma categoria)
 
 export interface LooseOption {
@@ -34,7 +34,7 @@ const VERBS: Record<string, VerbClass> = {
 const LEAD_PHRASES = ["eu quero", "eu preciso", "quero", "preciso", "queria", "vou", "posso", "gostaria de"];
 const ARTICLES = new Set(["o", "a", "os", "as", "um", "uma", "uns", "umas", "meu", "minha", "meus", "minhas", "seu", "sua"]);
 
-type Noun = "category" | "payment" | "amount" | "recurring" | "bill" | "expense" | "event" | "reminder" | "income" | "date" | "agenda";
+type Noun = "category" | "payment" | "amount" | "recurring" | "bill" | "expense" | "event" | "reminder" | "income" | "date" | "agenda" | "invoice";
 
 const NOUNS: Record<string, Noun> = {
   categoria: "category", categorias: "category",
@@ -48,6 +48,8 @@ const NOUNS: Record<string, Noun> = {
   entrada: "income", entradas: "income", receita: "income", receitas: "income",
   data: "date", dia: "date", horario: "date", hora: "date",
   agenda: "agenda",
+  // Card 27: a fatura do cartao (consulta de todos os cartoes com fechamento)
+  fatura: "invoice", faturas: "invoice", "fatura do cartao": "invoice", "faturas do cartao": "invoice", "fatura dos cartoes": "invoice",
 };
 
 // so estes substantivos, SOZINHOS, geram sugestoes (os demais -- "gasto", "evento", "lembrete" -- ja tem resposta propria)
@@ -170,6 +172,7 @@ function viewAction(noun: Noun): LooseAction | null {
     case "category": return { type: "view", what: "categories" };
     case "payment": return { type: "view", what: "payment_methods" };
     case "income": return { type: "view", what: "incomes" };
+    case "invoice": return { type: "view", what: "card_invoice" };
     default: return null;
   }
 }
@@ -192,6 +195,7 @@ export function classifyLooseCommand(text: string): LooseResult {
 
   if (!verb) {
     if (noun === "agenda" && (words[0] === "minha" || words[0] === "a")) return { type: "action", action: { type: "view", what: "agenda" } };
+    if (noun === "invoice") return { type: "action", action: { type: "view", what: "card_invoice" } };
     if (SUGGEST_ON_BARE.has(noun)) {
       const options = suggestionsFor(noun, null);
       return options ? { type: "suggest", options } : null;

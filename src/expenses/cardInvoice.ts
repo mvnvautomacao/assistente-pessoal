@@ -463,3 +463,120 @@ export function wasDueReminderSent(fromNumber: string, paymentMethodId: number, 
 export function markDueReminderSent(fromNumber: string, paymentMethodId: number, dueDate: string, type: DueReminderType, now: Date) {
   db.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES (?, ?)`).run(dueReminderKey(fromNumber, paymentMethodId, dueDate, type), now.toISOString());
 }
+
+// ==== Card 27: consulta da fatura sob demanda ("quanto esta minha fatura do Nubank?") ============================
+// Somente leitura (RN10): nao grava nada, nao abre pergunta e nao mexe nos lembretes nem no resumo automatico.
+
+// ciclo aberto: o que fecha na proxima data E >= hoje (no dia do fechamento, ainda e o que fecha hoje)
+export function getOpenInvoiceCycle(closingDay: number, today: string): InvoiceCycle {
+  const thisMonth = closingDateInMonth(closingDay, today.slice(0, 7));
+  return getCardInvoiceCycle(closingDay, thisMonth >= today ? thisMonth : closingDateInMonth(closingDay, addMonths(today.slice(0, 7), 1)));
+}
+
+// ultima fatura fechada: a do fechamento mais recente < hoje
+export function getLastClosedInvoiceCycle(closingDay: number, today: string): InvoiceCycle {
+  const thisMonth = closingDateInMonth(closingDay, today.slice(0, 7));
+  return getCardInvoiceCycle(closingDay, thisMonth < today ? thisMonth : closingDateInMonth(closingDay, addMonths(today.slice(0, 7), -1)));
+}
+
+export type InvoiceQueryWhich = "current" | "last";
+
+export interface InvoiceQueryCard {
+  id: number;
+  name: string;
+  closing_day: number;
+  due_day: number | null;
+}
+
+// cartoes do numero com fechamento cadastrado (os unicos que tem fatura)
+export function listInvoiceCards(fromNumber: string): InvoiceQueryCard[] {
+  return db
+    .prepare(`SELECT id, name, closing_day, due_day FROM payment_methods WHERE from_number = ? AND closing_day IS NOT NULL ORDER BY name`)
+    .all(fromNumber) as unknown as InvoiceQueryCard[];
+}
+
+export const MAX_INVOICE_QUERY_CARDS = 5;
+
+export const noClosingForQueryText = (cardName: string) =>
+  `O cartão *${cardName}* não tem dia de fechamento cadastrado. Cadastre assim: "o cartão ${cardName} fecha dia 10".`;
+export const NO_INVOICE_CARDS_TEXT =
+  'Nenhum cartão seu tem dia de fechamento cadastrado ainda, então não consigo calcular a fatura. Cadastre assim: "o cartão Nubank fecha dia 10".';
+
+function closesInText(closingDate: string, today: string): string {
+  const days = dayNumber(closingDate) - dayNumber(today);
+  if (days === 0) return "fecha hoje";
+  if (days === 1) return "fecha amanhã";
+  return `fecha em ${days} dias (dia ${shortDate(closingDate)})`;
+}
+
+// "agora 32% menor, até agora" -- a fatura aberta e sempre parcial (RN07)
+function partialComparison(current: number, previous: number): string {
+  const pct = Math.round(((current - previous) / previous) * 100);
+  const how = pct < 0 ? `agora ${-pct}% menor` : pct > 0 ? `agora ${pct}% maior` : "igual";
+  return `📊 Fatura anterior: ${formatBRL(previous)} (${how}, até agora)`;
+}
+
+function summaryLines(summary: CardInvoiceSummary): string[] {
+  const lines: string[] = [];
+  if (summary.categoryTotals.length) lines.push(categoriesLine(summary.categoryTotals));
+  if (summary.installmentCount > 0) lines.push(`📦 Parcelas neste ciclo: ${summary.installmentCount} (${formatBRL(summary.installmentTotal)})`);
+  return lines;
+}
+
+const purchases = (count: number) => `${count} ${count === 1 ? "compra" : "compras"}`;
+
+// um bloco da consulta pra um cartao com fechamento (RN01 a RN07)
+export function buildCardInvoiceQueryText(fromNumber: string, card: InvoiceQueryCard, which: InvoiceQueryWhich, today: string): string {
+  if (which === "current") {
+    const cycle = getOpenInvoiceCycle(card.closing_day, today);
+    const summary = getCardInvoiceSummary(fromNumber, card.id, cycle);
+    if (summary.count === 0) return `Sua fatura do *${card.name}* (${shortDate(cycle.start)} a ${shortDate(cycle.end)}) está zerada até agora.`;
+    const lines = [
+      `💳 Fatura do *${card.name}* (parcial)`,
+      `📅 ${shortDate(cycle.start)} a ${shortDate(cycle.end)} · ${closesInText(cycle.end, today)}`,
+      `💰 ${formatBRL(summary.total)} até agora (${purchases(summary.count)})`,
+      ...summaryLines(summary),
+    ];
+    if (card.due_day !== null) lines.push(`📆 Vence dia ${shortDate(getCardInvoiceDueDate(card.closing_day, card.due_day, cycle.end))}`);
+    const previous = getCardInvoiceSummary(fromNumber, card.id, previousInvoiceCycle(card.closing_day, cycle));
+    if (previous.total > 0) lines.push(partialComparison(summary.total, previous.total));
+    return lines.join("\n");
+  }
+
+  const cycle = getLastClosedInvoiceCycle(card.closing_day, today);
+  const summary = getCardInvoiceSummary(fromNumber, card.id, cycle);
+  if (summary.count === 0) return `Ainda não tenho uma fatura fechada do *${card.name}* com gastos.`;
+  const lines = [
+    `💳 Fatura do *${card.name}* (fechada em ${shortDate(cycle.end)})`,
+    `📅 ${shortDate(cycle.start)} a ${shortDate(cycle.end)}`,
+    `💰 ${formatBRL(summary.total)} (${purchases(summary.count)})`,
+    ...summaryLines(summary),
+  ];
+  if (card.due_day !== null) {
+    const dueDate = getCardInvoiceDueDate(card.closing_day, card.due_day, cycle.end);
+    const due = shortDate(dueDate);
+    if (isCardInvoicePaid(fromNumber, card.id, dueDate)) lines.push(`📆 ${dueDate < today ? "Venceu" : "Vence"} dia ${due} · ✅ paga`);
+    else if (dueDate < today) lines.push(`📆 Venceu em ${due} e está em aberto`);
+    else lines.push(`📆 Vence dia ${due} · ⏳ em aberto`);
+  }
+  return lines.join("\n");
+}
+
+// sem cartao citado: um bloco por cartao com fechamento, no maximo 5; os demais viram "e mais N cartões: ..." (RN04)
+export function buildAllCardsInvoiceText(fromNumber: string, which: InvoiceQueryWhich, today: string): string {
+  const cards = listInvoiceCards(fromNumber);
+  if (cards.length === 0) return NO_INVOICE_CARDS_TEXT;
+  const shown = cards.slice(0, MAX_INVOICE_QUERY_CARDS);
+  const blocks = shown.map((card) => buildCardInvoiceQueryText(fromNumber, card, which, today));
+  const rest = cards.slice(MAX_INVOICE_QUERY_CARDS);
+  if (rest.length) blocks.push(`e mais ${rest.length} ${rest.length === 1 ? "cartão" : "cartões"}: ${rest.map((c) => c.name).join(", ")}`);
+  return blocks.join("\n\n");
+}
+
+export function getInvoiceCard(fromNumber: string, paymentMethodId: number): InvoiceQueryCard | { id: number; name: string; closing_day: null } | null {
+  const row = db.prepare(`SELECT id, name, closing_day, due_day FROM payment_methods WHERE id = ? AND from_number = ?`).get(paymentMethodId, fromNumber) as
+    | { id: number; name: string; closing_day: number | null; due_day: number | null }
+    | undefined;
+  if (!row) return null;
+  return row.closing_day === null ? { id: row.id, name: row.name, closing_day: null } : (row as InvoiceQueryCard);
+}
