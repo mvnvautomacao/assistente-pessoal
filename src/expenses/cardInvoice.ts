@@ -525,8 +525,18 @@ function summaryLines(summary: CardInvoiceSummary): string[] {
 
 const purchases = (count: number) => `${count} ${count === 1 ? "compra" : "compras"}`;
 
+// linha extra por cartao (Card 28: "💳 Limite disponível: ..."), fornecida por quem chama -- o calculo do limite mora em cardLimit.ts,
+// que ja depende deste arquivo (assim nao ha import circular)
+export type InvoiceExtraLine = (paymentMethodId: number) => string | null;
+
 // um bloco da consulta pra um cartao com fechamento (RN01 a RN07)
-export function buildCardInvoiceQueryText(fromNumber: string, card: InvoiceQueryCard, which: InvoiceQueryWhich, today: string): string {
+export function buildCardInvoiceQueryText(fromNumber: string, card: InvoiceQueryCard, which: InvoiceQueryWhich, today: string, extraLine?: InvoiceExtraLine): string {
+  const text = invoiceQueryBlock(fromNumber, card, which, today);
+  const extra = extraLine?.(card.id);
+  return extra ? `${text}\n${extra}` : text;
+}
+
+function invoiceQueryBlock(fromNumber: string, card: InvoiceQueryCard, which: InvoiceQueryWhich, today: string): string {
   if (which === "current") {
     const cycle = getOpenInvoiceCycle(card.closing_day, today);
     const summary = getCardInvoiceSummary(fromNumber, card.id, cycle);
@@ -563,11 +573,11 @@ export function buildCardInvoiceQueryText(fromNumber: string, card: InvoiceQuery
 }
 
 // sem cartao citado: um bloco por cartao com fechamento, no maximo 5; os demais viram "e mais N cartões: ..." (RN04)
-export function buildAllCardsInvoiceText(fromNumber: string, which: InvoiceQueryWhich, today: string): string {
+export function buildAllCardsInvoiceText(fromNumber: string, which: InvoiceQueryWhich, today: string, extraLine?: InvoiceExtraLine): string {
   const cards = listInvoiceCards(fromNumber);
   if (cards.length === 0) return NO_INVOICE_CARDS_TEXT;
   const shown = cards.slice(0, MAX_INVOICE_QUERY_CARDS);
-  const blocks = shown.map((card) => buildCardInvoiceQueryText(fromNumber, card, which, today));
+  const blocks = shown.map((card) => buildCardInvoiceQueryText(fromNumber, card, which, today, extraLine));
   const rest = cards.slice(MAX_INVOICE_QUERY_CARDS);
   if (rest.length) blocks.push(`e mais ${rest.length} ${rest.length === 1 ? "cartão" : "cartões"}: ${rest.map((c) => c.name).join(", ")}`);
   return blocks.join("\n\n");

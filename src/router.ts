@@ -132,6 +132,7 @@ import {
   getInvoiceCard,
   noClosingForQueryText,
 } from "./expenses/cardInvoice";
+import { buildAllCardsLimitText, buildCardLimitText, getCardLimitUsage, invoiceLimitLine, noLimitText } from "./expenses/cardLimit";
 import { advanceInvoicePaid, getPendingInvoicePaid, PendingInvoicePaid } from "./expenses/pendingInvoicePaid";
 import { setLastShownExpenses, getLastShownExpenses, getLastShownLabel, clearLastShownExpenses } from "./expenses/listCache";
 import { setPendingListChoice, getPendingListChoice, clearPendingListChoice } from "./expenses/pendingListChoice";
@@ -689,6 +690,8 @@ Se não disser nada, eu uso a sua forma padrão. Pra definir ou mudar qual é a 
 💳 Fatura do cartão: me diga o dia em que ele fecha, tipo "o cartão Nubank fecha dia 10". Nesse dia, às 21h, te mando o resumo da fatura que fechou (do dia seguinte ao fechamento anterior até o dia do fechamento), com o total, as categorias e as parcelas. Pra parar: "tira o fechamento do Nubank". Também dá pra mudar na página de formas de pagamento do painel.
 
 🧾 Consultar a fatura a qualquer momento: "quanto está minha fatura do Nubank?" (parcial do ciclo aberto, com o dia que fecha e vence), "última fatura do Nubank" (a que já fechou, paga ou em aberto) ou só "fatura" (todos os cartões com fechamento).
+
+💳 Limite: "qual meu limite do Nubank?" mostra o disponível agora, contando a fatura aberta, as fechadas ainda não pagas e as parcelas futuras (o limite em si é cadastrado no painel).
 
 📆 Vencimento: "o cartão Nubank vence dia 17". Te aviso às 9h, 2 dias antes, na véspera e no dia do vencimento (com o valor, se o fechamento estiver cadastrado), até você responder *1 ✅ Já paguei*. Marcar como paga não lança gasto nenhum. Pra parar: "tira o vencimento do Nubank".`;
     default:
@@ -6104,11 +6107,31 @@ async function handleInterpretation(from: string, interpretation: Interpretation
           break;
         }
         logActivity(from, "card_invoice", `consultou a fatura ${which === "last" ? "fechada" : "aberta"} do "${card.name}"`);
-        await sendText(from, buildCardInvoiceQueryText(from, card, which, today));
+        await sendText(from, buildCardInvoiceQueryText(from, card, which, today, (id) => invoiceLimitLine(from, id, today)));
         break;
       }
       logActivity(from, "card_invoice", `consultou a fatura ${which === "last" ? "fechada" : "aberta"} de todos os cartoes`);
-      await sendText(from, buildAllCardsInvoiceText(from, which, today));
+      await sendText(from, buildAllCardsInvoiceText(from, which, today, (id) => invoiceLimitLine(from, id, today)));
+      break;
+    }
+    // Card 28: limite do cartao (usado e disponivel HOJE, pelas faturas), de um cartao citado ou de todos com limite. Somente leitura.
+    case "card_limit": {
+      const today = spDateString(new Date(Date.now()));
+      if (interpretation.payment_method?.trim()) {
+        const found = await findCardOrExplain(from, interpretation.payment_method, "card_limit");
+        if (!found) break;
+        const usage = getCardLimitUsage(from, found.id, today);
+        if (!usage) {
+          logActivity(from, "card_limit", `cartao "${found.name}" sem limite cadastrado`);
+          await sendText(from, noLimitText(found.name));
+          break;
+        }
+        logActivity(from, "card_limit", `consultou o limite do "${found.name}" (${usage.mode === "invoice" ? "pela fatura" : "pelo mes"})`);
+        await sendText(from, buildCardLimitText(usage));
+        break;
+      }
+      logActivity(from, "card_limit", "consultou o limite de todos os cartoes");
+      await sendText(from, buildAllCardsLimitText(from, today));
       break;
     }
     case "remove_card_closing": {
@@ -7259,7 +7282,7 @@ Registre por texto, áudio ou foto do comprovante. Eu categorizo sozinho (e perg
 "Recebi 3000 de salário" registra a entrada. "Qual meu saldo esse mês" mostra quanto sobrou (entradas menos gastos).
 
 💳 *Fatura do cartão*
-"O cartão Nubank fecha dia 10" e "vence dia 17": te mando o resumo quando fecha e te lembro de pagar. "Quanto está minha fatura?" mostra o parcial a qualquer momento.
+"O cartão Nubank fecha dia 10" e "vence dia 17": te mando o resumo quando fecha e te lembro de pagar. "Quanto está minha fatura?" mostra o parcial a qualquer momento, e "qual meu limite?" o limite disponível.
 
 📅 *Agenda e lembretes*
 "Marca dentista amanhã 15h", "cancela a reunião de sexta", "me lembra de pagar a internet dia 10". Aviso automático antes de cada evento. Pra ver o dia: "o que tenho hoje", "agenda da semana", "meus lembretes" (numerados: depois é só dizer "cancela o 3"). Dá pra mandar só o que quer fazer, ex: "trocar categoria" ou "apagar gasto", e eu te guio.

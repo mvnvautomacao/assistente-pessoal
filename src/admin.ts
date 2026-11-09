@@ -253,6 +253,7 @@ const TYPE_LABEL: Record<string, string> = {
   remove_card_due: "📆 Vencimento do cartão removido",
   card_invoice_due: "📆 Lembrete da fatura",
   card_invoice: "🧾 Fatura consultada",
+  card_limit: "💳 Limite consultado",
   expense_report: "💰 Resumo de gastos",
   set_report_day: "📆 Dia do relatório",
   set_budget: "🎯 Orçamento definido",

@@ -174,3 +174,18 @@ export function buildCardLimitText(usage: CardLimitUsage): string {
   if (future.count > 0) lines.push(`• Parcelas e lançamentos futuros: ${formatBRL(future.total)} (${futureLabel(future)})`);
   return lines.join("\n");
 }
+
+// linha da consulta da fatura (Card 27) quando o cartao tem limite (RF04)
+export function invoiceLimitLine(fromNumber: string, paymentMethodId: number, today: string): string | null {
+  const usage = getCardLimitUsage(fromNumber, paymentMethodId, today);
+  if (!usage) return null;
+  return usage.available >= 0 ? `💳 Limite disponível: ${limitAvailableText(usage)}` : `💳 Limite: ${limitAvailableText(usage)}`;
+}
+
+// sem cartao citado: um bloco por cartao com limite (separados por linha em branco)
+export function buildAllCardsLimitText(fromNumber: string, today: string): string {
+  const usages = listLimitCardIds(fromNumber)
+    .map((id) => getCardLimitUsage(fromNumber, id, today))
+    .filter((u): u is CardLimitUsage => u !== null);
+  return usages.length ? usages.map(buildCardLimitText).join("\n\n") : NO_LIMIT_CARDS_TEXT;
+}

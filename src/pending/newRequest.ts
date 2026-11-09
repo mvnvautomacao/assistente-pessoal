@@ -29,6 +29,7 @@ const QUERY_TYPES = [
   "list_recurring_expenses",
   "list_bill_alerts",
   "card_invoice",
+  "card_limit",
   "help",
 ];
 
