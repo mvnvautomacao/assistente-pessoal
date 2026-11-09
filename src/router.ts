@@ -133,6 +133,7 @@ import {
   noClosingForQueryText,
 } from "./expenses/cardInvoice";
 import { buildAllCardsLimitText, buildCardLimitText, getCardLimitUsage, invoiceLimitLine, noLimitText } from "./expenses/cardLimit";
+import { buildAllCardsForecastText, buildCardForecastBlock, FORECAST_MAX_NOTE, forecastOverMax } from "./expenses/cardForecast";
 import { advanceInvoicePaid, getPendingInvoicePaid, PendingInvoicePaid } from "./expenses/pendingInvoicePaid";
 import { setLastShownExpenses, getLastShownExpenses, getLastShownLabel, clearLastShownExpenses } from "./expenses/listCache";
 import { setPendingListChoice, getPendingListChoice, clearPendingListChoice } from "./expenses/pendingListChoice";
@@ -692,6 +693,8 @@ Se não disser nada, eu uso a sua forma padrão. Pra definir ou mudar qual é a 
 🧾 Consultar a fatura a qualquer momento: "quanto está minha fatura do Nubank?" (parcial do ciclo aberto, com o dia que fecha e vence), "última fatura do Nubank" (a que já fechou, paga ou em aberto) ou só "fatura" (todos os cartões com fechamento).
 
 💳 Limite: "qual meu limite do Nubank?" mostra o disponível agora, contando a fatura aberta, as fechadas ainda não pagas e as parcelas futuras (o limite em si é cadastrado no painel).
+
+🔮 Próximas faturas: "quanto vou pagar nas próximas faturas do Nubank?" mostra o que já está comprometido nas faturas seguintes (parcelas lançadas e gastos fixos no cartão), e "fatura de dezembro do Nubank" mostra uma só. Compras novas ainda entram.
 
 📆 Vencimento: "o cartão Nubank vence dia 17". Te aviso às 9h, 2 dias antes, na véspera e no dia do vencimento (com o valor, se o fechamento estiver cadastrado), até você responder *1 ✅ Já paguei*. Marcar como paga não lança gasto nenhum. Pra parar: "tira o vencimento do Nubank".`;
     default:
@@ -6114,6 +6117,28 @@ async function handleInterpretation(from: string, interpretation: Interpretation
       await sendText(from, buildAllCardsInvoiceText(from, which, today, (id) => invoiceLimitLine(from, id, today)));
       break;
     }
+    // Card 29: projecao das proximas faturas (o comprometido: parcelas lancadas e fixos previstos), de um cartao citado ou de todos. Somente leitura.
+    case "card_forecast": {
+      const today = spDateString(new Date(Date.now()));
+      const request = { count: interpretation.count, month: interpretation.month };
+      if (interpretation.payment_method?.trim()) {
+        const found = await findCardOrExplain(from, interpretation.payment_method, "card_forecast");
+        if (!found) break;
+        const card = getInvoiceCard(from, found.id)!;
+        if (card.closing_day === null) {
+          logActivity(from, "card_forecast", `cartao "${card.name}" sem fechamento cadastrado`);
+          await sendText(from, noClosingForQueryText(card.name));
+          break;
+        }
+        logActivity(from, "card_forecast", `projecao das faturas do "${card.name}"${request.month ? ` (${request.month})` : ""}`);
+        const text = buildCardForecastBlock(from, card, request, today);
+        await sendText(from, forecastOverMax(request) ? `${text}\n\n${FORECAST_MAX_NOTE}` : text);
+        break;
+      }
+      logActivity(from, "card_forecast", `projecao das faturas de todos os cartoes${request.month ? ` (${request.month})` : ""}`);
+      await sendText(from, buildAllCardsForecastText(from, request, today));
+      break;
+    }
     // Card 28: limite do cartao (usado e disponivel HOJE, pelas faturas), de um cartao citado ou de todos com limite. Somente leitura.
     case "card_limit": {
       const today = spDateString(new Date(Date.now()));
@@ -7282,7 +7307,7 @@ Registre por texto, áudio ou foto do comprovante. Eu categorizo sozinho (e perg
 "Recebi 3000 de salário" registra a entrada. "Qual meu saldo esse mês" mostra quanto sobrou (entradas menos gastos).
 
 💳 *Fatura do cartão*
-"O cartão Nubank fecha dia 10" e "vence dia 17": te mando o resumo quando fecha e te lembro de pagar. "Quanto está minha fatura?" mostra o parcial a qualquer momento, e "qual meu limite?" o limite disponível.
+"O cartão Nubank fecha dia 10" e "vence dia 17": te mando o resumo quando fecha e te lembro de pagar. "Quanto está minha fatura?" mostra o parcial a qualquer momento, "qual meu limite?" o limite disponível e "próximas faturas" o que já está comprometido nas seguintes.
 
 📅 *Agenda e lembretes*
 "Marca dentista amanhã 15h", "cancela a reunião de sexta", "me lembra de pagar a internet dia 10". Aviso automático antes de cada evento. Pra ver o dia: "o que tenho hoje", "agenda da semana", "meus lembretes" (numerados: depois é só dizer "cancela o 3"). Dá pra mandar só o que quer fazer, ex: "trocar categoria" ou "apagar gasto", e eu te guio.

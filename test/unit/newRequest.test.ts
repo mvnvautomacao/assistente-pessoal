@@ -53,6 +53,7 @@ test("isSafeNewRequest: cada tipo da lista segura (completo) vale", () => {
     { type: "list_bill_alerts" },
     { type: "card_invoice" },
     { type: "card_limit" },
+    { type: "card_forecast" },
     { type: "help" },
   ];
   for (const interpretation of safe) assert.equal(isSafeNewRequest([interpretation], TEXT), true, interpretation.type);

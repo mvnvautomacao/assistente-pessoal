@@ -30,6 +30,7 @@ const QUERY_TYPES = [
   "list_bill_alerts",
   "card_invoice",
   "card_limit",
+  "card_forecast",
   "help",
 ];
 
