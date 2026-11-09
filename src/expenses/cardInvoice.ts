@@ -435,3 +435,31 @@ export function classifyInvoicePaidReply(text: string): InvoicePaidReply {
   const reply = classifyBillCheckinReply(text);
   return reply === "paid" ? "paid" : reply === "snooze" ? "not_yet" : "unclear";
 }
+
+// ---- rotina do vencimento: qual aviso cabe hoje e o registro de "aviso enviado" (Card 26, RN05) ----------------
+
+const dayNumber = (date: string) => {
+  const [y, m, d] = date.split("-").map(Number);
+  return Date.UTC(y, m - 1, d) / 86400000;
+};
+
+// 2 dias antes, vespera, no dia, ou o unico aviso de atraso (1 a 3 dias depois); fora disso, nenhum
+export function dueReminderType(dueDate: string, today: string): DueReminderType | null {
+  const daysLeft = dayNumber(dueDate) - dayNumber(today);
+  if (daysLeft === DUE_REMINDER_DAYS_BEFORE) return "d2";
+  if (daysLeft === 1) return "d1";
+  if (daysLeft === 0) return "d0";
+  if (daysLeft < 0 && daysLeft >= -DUE_LATE_MAX_DAYS) return "late";
+  return null;
+}
+
+export const dueReminderKey = (fromNumber: string, paymentMethodId: number, dueDate: string, type: DueReminderType) =>
+  `fatura_venc:${fromNumber}:${paymentMethodId}:${dueDate}:${type}`;
+
+export function wasDueReminderSent(fromNumber: string, paymentMethodId: number, dueDate: string, type: DueReminderType): boolean {
+  return db.prepare(`SELECT 1 FROM app_meta WHERE key = ?`).get(dueReminderKey(fromNumber, paymentMethodId, dueDate, type)) !== undefined;
+}
+
+export function markDueReminderSent(fromNumber: string, paymentMethodId: number, dueDate: string, type: DueReminderType, now: Date) {
+  db.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES (?, ?)`).run(dueReminderKey(fromNumber, paymentMethodId, dueDate, type), now.toISOString());
+}
