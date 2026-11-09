@@ -12,6 +12,7 @@ import {
   getOpenInvoiceCycle,
   isCardInvoicePaid,
   previousInvoiceCycle,
+  sumCardEntries,
 } from "./cardInvoice";
 
 // sem vencimento cadastrado, a fatura fechada e presumida paga este numero de dias depois do fechamento (RN03)
@@ -49,8 +50,6 @@ interface LimitCardRow {
   due_day: number | null;
 }
 
-const INSTALLMENT_RE = /\(parcela \d+\/\d+\)$/;
-
 function cardRow(fromNumber: string, paymentMethodId: number): LimitCardRow | null {
   const row = db
     .prepare(`SELECT id, name, credit_limit, closing_day, due_day FROM payment_methods WHERE id = ? AND from_number = ?`)
@@ -58,16 +57,9 @@ function cardRow(fromNumber: string, paymentMethodId: number): LimitCardRow | nu
   return row ?? null;
 }
 
-// lancamentos do cartao com data DEPOIS do fim do ciclo aberto (RN05)
+// lancamentos do cartao com data DEPOIS do fim do ciclo aberto (RN05) -- a mesma soma da projecao das proximas faturas (Card 29)
 function futureUsage(fromNumber: string, paymentMethodId: number, afterDate: string) {
-  const rows = db
-    .prepare(`SELECT amount, description FROM expenses WHERE from_number = ? AND payment_method_id = ? AND date >= ?`)
-    .all(fromNumber, paymentMethodId, addDaysToDateString(afterDate, 1)) as unknown as { amount: number; description: string }[];
-  return {
-    total: rows.reduce((sum, r) => sum + r.amount, 0),
-    count: rows.length,
-    installments: rows.filter((r) => INSTALLMENT_RE.test(r.description)).length,
-  };
+  return sumCardEntries(fromNumber, paymentMethodId, addDaysToDateString(afterDate, 1), null);
 }
 
 // a fatura fechada ainda ocupa o limite hoje? Ate 3 dias depois do vencimento (ou 10 depois do fechamento, sem vencimento) -- RN03

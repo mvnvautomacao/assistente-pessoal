@@ -131,6 +131,29 @@ export interface CardInvoiceSummary {
 // cada parcela de compra parcelada ja e um gasto proprio, com a data do mes dela e a descricao "X (parcela i/N)" (RN04)
 const INSTALLMENT_RE = /\(parcela \d+\/\d+\)$/;
 
+// Cards 28 e 29: lancamentos do cartao (parcelas e compras ja gravadas) com data em [start, end] (end inclusivo; null = sem fim).
+// UMA regra pros lancamentos futuros do limite (Card 28, parte c) e pra projecao das proximas faturas (Card 29).
+export interface CardEntriesTotal {
+  total: number;
+  count: number;
+  installments: number; // quantos desses lancamentos sao parcelas de compra parcelada
+}
+
+export function sumCardEntries(fromNumber: string, paymentMethodId: number, start: string, end: string | null): CardEntriesTotal {
+  const rows = (
+    end === null
+      ? db.prepare(`SELECT amount, description FROM expenses WHERE from_number = ? AND payment_method_id = ? AND date >= ?`).all(fromNumber, paymentMethodId, start)
+      : db
+          .prepare(`SELECT amount, description FROM expenses WHERE from_number = ? AND payment_method_id = ? AND date >= ? AND date < ?`)
+          .all(fromNumber, paymentMethodId, start, addDaysToDateString(end, 1))
+  ) as unknown as { amount: number; description: string }[];
+  return {
+    total: rows.reduce((sum, r) => sum + r.amount, 0),
+    count: rows.length,
+    installments: rows.filter((r) => INSTALLMENT_RE.test(r.description)).length,
+  };
+}
+
 export function getCardInvoiceSummary(fromNumber: string, paymentMethodId: number, cycle: InvoiceCycle): CardInvoiceSummary {
   // fim exclusivo no dia seguinte ao fechamento: vale tambem pra data gravada com horario
   const rows = db
@@ -261,7 +284,7 @@ export function getDueDays(fromNumber: string): Map<number, number> {
 }
 
 // "YYYY-MM" + N meses
-function addMonths(yearMonth: string, months: number): string {
+export function addMonths(yearMonth: string, months: number): string {
   const [y, m] = yearMonth.split("-").map(Number);
   const index = y * 12 + (m - 1) + months;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
