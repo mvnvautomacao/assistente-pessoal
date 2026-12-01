@@ -330,6 +330,13 @@ if (!expenseColumns.some((c) => c.name === "fixed_ref_id")) {
 db.exec(`CREATE INDEX IF NOT EXISTS idx_expenses_fixed ON expenses (from_number, fixed_source, date)`);
 // a fila de categorizacao leva a marca junto (o gasto declarado fixo nao pode perder a marca esperando a categoria)
 const categorizationColumns = db.prepare(`PRAGMA table_info(pending_categorizations)`).all() as { name: string }[];
+// lista numerada de categorias: quando a pergunta saiu (o prazo conta dai) e a lista MOSTRADA (o numero vale pra ela)
+if (!categorizationColumns.some((c) => c.name === "asked_at")) {
+  db.exec(`ALTER TABLE pending_categorizations ADD COLUMN asked_at TEXT`);
+}
+if (!categorizationColumns.some((c) => c.name === "shown_categories")) {
+  db.exec(`ALTER TABLE pending_categorizations ADD COLUMN shown_categories TEXT`);
+}
 if (!categorizationColumns.some((c) => c.name === "fixed_source")) {
   db.exec(`ALTER TABLE pending_categorizations ADD COLUMN fixed_source TEXT`);
 }

@@ -373,6 +373,14 @@ import {
   reminderChangedSince,
   reminderCurrentValue,
 } from "./confirmation/changedSince";
+import {
+  categoryNotUnderstoodText,
+  categoryOutOfRangeText,
+  categoryQuestionText,
+  isBareCategoryNumber,
+  orderCategoryNames,
+  readCategoryReply,
+} from "./expenses/categoryChoice";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { interpretOpenReply } from "./confirmation/interpretReply";
 import { listOpenPendingKinds } from "./pending/store";
@@ -405,6 +413,7 @@ import {
   findRecentExpense,
   updateExpenseCategory,
   addPendingCategorization,
+  markPendingCategorizationAsked,
   getNextPendingCategorization,
   clearPendingCategorization,
   listCategories,
@@ -1275,12 +1284,14 @@ async function resolveOpenPendings(from: string, text: string): Promise<boolean>
       return true;
     }
 
-    let pending = getNextPendingCategorization(from);
-    while (pending && isPendingCategorizationExpired(pending)) {
+    const pending = getNextPendingCategorization(from);
+    if (pending && isPendingCategorizationExpired(pending)) {
       await finalizePendingCategorizationByTimeout(from, pending);
-      pending = getNextPendingCategorization(from);
-    }
-    if (pending) {
+      const next = getNextPendingCategorization(from);
+      if (next) await askForCategory(from, next);
+      // um numero que chegou atrasado ja foi explicado pelo aviso do prazo: nao responde a proxima pergunta nem vai pra IA
+      if (isBareCategoryNumber(text)) return true;
+    } else if (pending) {
       await resolvePendingCategorization(from, pending, text);
       return true;
     }
@@ -1990,10 +2001,11 @@ function paymentMethodQuestionText(from: string, amount: number, description: st
 // seria tratada como resposta de categoria, travando o numero pra sempre
 // (bug real encontrado na auditoria: src/expenses/service.ts + prioridade da
 // fila em handleIncomingMessage).
-const PENDING_CATEGORIZATION_TTL_MS = 30 * 1000;
+const PENDING_CATEGORIZATION_TTL_MS = 60 * 1000;
 
 function isPendingCategorizationExpired(pending: PendingCategorization): boolean {
-  return Date.now() - new Date(pending.created_at).getTime() > PENDING_CATEGORIZATION_TTL_MS;
+  // o prazo conta de quando a pergunta saiu (quem esperou na fila ganha o minuto inteiro)
+  return Date.now() - new Date(pending.asked_at ?? pending.created_at).getTime() > PENDING_CATEGORIZATION_TTL_MS;
 }
 
 // Passou o prazo sem resposta: em vez de deixar a pergunta pendente pra
@@ -2258,14 +2270,47 @@ function cancelAllPendings(from: string): number {
   return cleared;
 }
 
-function askForCategory(from: string, amount: number, description: string) {
-  const categoryNames = listCategories(from)
-    .map((c) => c.name)
-    .join(", ");
-  return sendText(
-    from,
-    `Qual categoria é esse gasto de ${formatBRL(amount)} (${description})?\n\nCategorias: ${categoryNames}\n\nPode responder com uma dessas ou dizer uma categoria nova. (Pra desistir, diga "cancelar".)`
-  );
+// a lista numerada de categorias como e mostrada agora (alfabetica, "Outros" por ultimo)
+function currentCategoryOptions(from: string): string[] {
+  return orderCategoryNames(listCategories(from).map((c) => c.name));
+}
+
+// pergunta a categoria do gasto da vez na fila: guarda a lista mostrada (o numero vale pra ela) e a hora (o prazo conta dai)
+function askForCategory(from: string, pending: PendingCategorization) {
+  const options = currentCategoryOptions(from);
+  markPendingCategorizationAsked(from, pending.id, options);
+  return sendText(from, categoryQuestionText(`🏷️ Qual é a categoria desse gasto de ${formatBRL(pending.amount)} (${pending.description})?`, options));
+}
+
+function shownCategoryOptions(from: string, pending: PendingCategorization): string[] {
+  return pending.shown_categories ? (JSON.parse(pending.shown_categories) as string[]) : currentCategoryOptions(from);
+}
+
+type CategoryAnswer =
+  | { kind: "category"; name: string }
+  | { kind: "retry"; text: string } // mensagem pra repetir a lista; a pergunta continua aberta
+  | { kind: "new_request"; interpretations: Interpretation[] };
+
+// Le a resposta a uma pergunta de categoria (as 3: gasto, parcelada e comprovante). Numero e nome saem da lista MOSTRADA; um numero nunca vira
+// categoria; mensagem com cara de pedido novo ("gastei 30 no uber", "o que tenho hoje") passa pela IA antes de virar nome.
+async function readCategoryAnswer(from: string, answerText: string, shown: string[]): Promise<CategoryAnswer> {
+  const reply = readCategoryReply(answerText, shown);
+  if (reply.kind === "picked") return { kind: "category", name: reply.name };
+  if (reply.kind === "out_of_range") return { kind: "retry", text: categoryOutOfRangeText(reply.number, shown) };
+  if (reply.kind === "non_answer") return { kind: "retry", text: categoryNotUnderstoodText(shown) };
+  if (reply.kind === "suspect") {
+    const interpretations = await interpretText(from, answerText);
+    const [first] = interpretations;
+    if (first?.type === "create_category" && interpretations.length === 1) return { kind: "category", name: first.category };
+    if (isSafeNewRequest(interpretations, answerText, 1)) return { kind: "new_request", interpretations };
+    // outro pedido (apagar, editar, desfazer...): nao vira categoria; a pergunta continua
+    if (interpretations.some((i) => i.type !== "unknown")) return { kind: "retry", text: categoryNotUnderstoodText(shown) };
+  }
+  const mentioned = findCategoryMentionedIn(from, answerText)?.name;
+  if (mentioned) return { kind: "category", name: mentioned };
+  const wordCount = answerText.trim().split(/\s+/).filter(Boolean).length;
+  const name = wordCount <= 3 ? answerText.trim() : await extractCategoryFromAnswer(answerText);
+  return { kind: "category", name };
 }
 
 // Cria o gasto de verdade (ou entra na fila de categorizacao se nao souber a
@@ -2338,7 +2383,7 @@ async function createExpenseAndNotify(
       fixed: params.fixed ?? null,
     });
     logActivity(from, "expense", `pendente de categoria: ${formatBRL(params.amount)} — ${params.description}`);
-    if (!alreadyWaiting) await askForCategory(from, params.amount, params.description);
+    if (!alreadyWaiting) await askForCategory(from, getNextPendingCategorization(from)!);
   }
 }
 
@@ -2579,15 +2624,12 @@ async function finalizeInstallmentExpense(
   return true;
 }
 
-function installmentCategoryQuestionText(from: string, params: { description?: string; installments?: number; totalAmount?: number; installmentAmount?: number }): string {
-  const categoryNames = listCategories(from)
-    .map((c) => c.name)
-    .join(", ");
+function installmentCategoryQuestionText(params: { description?: string; installments?: number; totalAmount?: number; installmentAmount?: number }, options: string[]): string {
   const total =
     params.totalAmount ?? (params.installmentAmount !== undefined && params.installments ? params.installmentAmount * params.installments : undefined);
   const amountLabel = total !== undefined ? `${formatBRL(total)}` : "";
   const installmentsLabel = params.installments ? ` em ${params.installments}x` : "";
-  return `Qual categoria é essa compra parcelada${amountLabel ? ` de ${amountLabel}` : ""}${installmentsLabel} (${params.description})?\n\nCategorias: ${categoryNames}\n\nPode responder com uma dessas ou dizer uma categoria nova.`;
+  return categoryQuestionText(`🏷️ Qual é a categoria dessa compra parcelada${amountLabel ? ` de ${amountLabel}` : ""}${installmentsLabel} (${params.description})?`, options);
 }
 
 // Campos comuns a um gasto lido de foto de comprovante (sem o estado de
@@ -2606,12 +2648,9 @@ function receiptAmountLabel(fields: ReceiptFields): string {
   return `${formatBRL(fields.totalAmount)}`;
 }
 
-function receiptCategoryQuestionText(from: string, fields: ReceiptFields): string {
-  const categoryNames = listCategories(from)
-    .map((c) => c.name)
-    .join(", ");
+function receiptCategoryQuestionText(fields: ReceiptFields, options: string[]): string {
   const amountLabel = receiptAmountLabel(fields);
-  return `📷 Não identifiquei a categoria dessa compra${amountLabel ? ` de ${amountLabel}` : ""} (${fields.description}). Qual categoria é?\n\nCategorias: ${categoryNames}\n\nPode responder com uma dessas ou dizer uma categoria nova.`;
+  return categoryQuestionText(`📷 Não identifiquei a categoria dessa compra${amountLabel ? ` de ${amountLabel}` : ""} (${fields.description}). Qual é?`, options);
 }
 
 function receiptPaymentMethodQuestionText(fields: ReceiptFields): string {
@@ -2677,9 +2716,10 @@ async function handleReceiptImage(from: string, imageBase64: string, mimeType: s
   };
 
   if (!base.category) {
-    setPendingReceiptConfirmation(from, { ...base, awaiting: "category" });
+    const categoryOptions = currentCategoryOptions(from);
+    setPendingReceiptConfirmation(from, { ...base, categoryOptions, awaiting: "category" });
     logActivity(from, "receipt", `lido da imagem, categoria desconhecida -- pedindo (${base.description})`);
-    await sendText(from, receiptCategoryQuestionText(from, base));
+    await sendText(from, receiptCategoryQuestionText(base, categoryOptions));
     return;
   }
   // so pergunta se ainda ficar ambigua depois do auto-resolve (padrao ja
@@ -2703,10 +2743,19 @@ async function handleReceiptImage(from: string, imageBase64: string, mimeType: s
 // chegar em "confirm"; so registra de verdade com um "sim" claro no fim.
 async function resolvePendingReceiptConfirmation(from: string, pending: PendingReceiptConfirmation, answerText: string) {
   if (pending.awaiting === "category") {
-    const wordCount = answerText.trim().split(/\s+/).filter(Boolean).length;
-    const categoryName =
-      findCategoryMentionedIn(from, answerText)?.name ?? (wordCount <= 3 ? answerText.trim() : await extractCategoryFromAnswer(answerText));
-    const category = getOrCreateCategory(from, categoryName);
+    const shown = pending.categoryOptions ?? currentCategoryOptions(from);
+    const answer = await readCategoryAnswer(from, answerText, shown);
+    if (answer.kind === "retry") {
+      await sendText(from, answer.text);
+      return;
+    }
+    if (answer.kind === "new_request") {
+      logActivity(from, "pending_replaced", `categoria do comprovante: pedido novo atendido, "${pending.description}" continua aberta`);
+      await dispatchInterpretations(from, answer.interpretations);
+      await sendText(from, receiptCategoryQuestionText(pending, shown));
+      return;
+    }
+    const category = getOrCreateCategory(from, answer.name);
     const updated: PendingReceiptConfirmation = { ...pending, category: category.name };
     if (!updated.paymentMethod && !autoResolvePaymentMethod(from)) {
       updated.awaiting = "payment_method";
@@ -2790,7 +2839,10 @@ function pendingCompletionQuestionText(from: string, pending: PendingCompletion,
   }
   if (pending.intent === "installment_expense") {
     if (pending.missing.includes("category")) {
-      return retry ? `Não entendi — ${installmentCategoryQuestionText(from, pending)}` : installmentCategoryQuestionText(from, pending);
+      // a lista mostrada fica na pendencia: o numero da resposta vale pra ela
+      pending.categoryOptions = currentCategoryOptions(from);
+      const question = installmentCategoryQuestionText(pending, pending.categoryOptions);
+      return retry ? `Não entendi — ${question}` : question;
     }
     const missingAmount = pending.missing.includes("amount");
     const missingDescription = pending.missing.includes("description");
@@ -2866,11 +2918,19 @@ async function resolvePendingCompletion(from: string, pending: PendingCompletion
 
   if (pending.intent === "installment_expense") {
     if (pending.missing.includes("category")) {
-      // resposta EXPLICITA a "qual categoria e essa compra parcelada?" -- mesma
-      // heuristica de resolvePendingCategorization (resposta curta = nome direto)
-      const wordCount = answerText.trim().split(/\s+/).filter(Boolean).length;
-      const categoryName =
-        findCategoryMentionedIn(from, answerText)?.name ?? (wordCount <= 3 ? answerText.trim() : await extractCategoryFromAnswer(answerText));
+      // resposta a "qual a categoria dessa compra parcelada?" -- numero ou nome, como no gasto comum
+      const answer = await readCategoryAnswer(from, answerText, pending.categoryOptions ?? currentCategoryOptions(from));
+      if (answer.kind === "retry") {
+        await sendText(from, answer.text);
+        return;
+      }
+      if (answer.kind === "new_request") {
+        logActivity(from, "pending_replaced", `categoria da compra parcelada: pedido novo atendido, "${pending.description}" continua aberta`);
+        await dispatchInterpretations(from, answer.interpretations);
+        await askNextPendingCompletionIfAny(from);
+        return;
+      }
+      const categoryName = answer.name;
       clearHeadPendingCompletion(from);
       const created = await finalizeInstallmentExpense(
         from,
@@ -3062,13 +3122,21 @@ async function maybeStartPendingCompletion(from: string, interpretation: Extract
 
 async function resolvePendingCategorization(from: string, pending: PendingCategorization, answerText: string) {
   try {
-    // resposta curta (ate 3 palavras) e tratada como o nome da categoria direto;
-    // frases mais longas passam pela IA pra extrair so o nome pretendido.
-    const wordCount = answerText.trim().split(/\s+/).filter(Boolean).length;
-    const categoryName =
-      findCategoryMentionedIn(from, answerText)?.name ??
-      (wordCount <= 3 ? answerText.trim() : await extractCategoryFromAnswer(answerText));
-    const category = getOrCreateCategory(from, categoryName);
+    const answer = await readCategoryAnswer(from, answerText, shownCategoryOptions(from, pending));
+    if (answer.kind === "retry") {
+      logActivity(from, "expense", `resposta de categoria nao aceita: ${pending.description}`);
+      await sendText(from, answer.text);
+      return;
+    }
+    if (answer.kind === "new_request") {
+      // pedido novo e atendido; a pergunta continua valendo e a lista volta em seguida, com o prazo renovado
+      logActivity(from, "pending_replaced", `categoria: pedido novo atendido, "${pending.description}" continua aberta`);
+      await dispatchInterpretations(from, answer.interpretations);
+      const head = getNextPendingCategorization(from);
+      if (head && !getNextPendingExpensePaymentMethod(from)) await askForCategory(from, head);
+      return;
+    }
+    const category = getOrCreateCategory(from, answer.name);
     if (pending.suggested_category) learnKeyword(from, pending.suggested_category, category.id);
     learnKeyword(from, pending.description, category.id);
     clearPendingCategorization(from, pending.id);
@@ -3121,7 +3189,7 @@ async function resolvePendingCategorization(from: string, pending: PendingCatego
 
     // se tinha mais gastos esperando categoria, pergunta o proximo da fila
     const next = getNextPendingCategorization(from);
-    if (next) await askForCategory(from, next.amount, next.description);
+    if (next) await askForCategory(from, next);
   } catch (err) {
     console.error("Erro ao resolver categorizacao pendente:", err);
     logActivity(from, "error", err instanceof Error ? err.message : String(err));
@@ -3176,7 +3244,7 @@ async function finalizePendingExpensePayment(from: string, pending: PendingExpen
   // se tinha categorizacao pendente esperando (ver resolvePendingCategorization),
   // so pergunta agora que a forma de pagamento anterior ja foi resolvida
   const next = getNextPendingCategorization(from);
-  if (next) await askForCategory(from, next.amount, next.description);
+  if (next) await askForCategory(from, next);
 }
 
 async function resolvePendingExpensePaymentMethod(from: string, pending: PendingExpensePaymentMethod, answerText: string) {
@@ -3243,7 +3311,7 @@ async function finalizePendingExpensePaymentMethodByTimeout(from: string, pendin
     if (nextPayment) await sendText(from, paymentMethodQuestionText(from, nextPayment.amount, nextPayment.description));
 
     const next = getNextPendingCategorization(from);
-    if (next) await askForCategory(from, next.amount, next.description);
+    if (next) await askForCategory(from, next);
   } catch (err) {
     console.error("Erro ao finalizar forma de pagamento pendente por timeout:", err);
     logActivity(from, "error", err instanceof Error ? err.message : String(err));

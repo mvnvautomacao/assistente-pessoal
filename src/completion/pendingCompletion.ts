@@ -23,6 +23,7 @@ export type PendingCompletionIntent =
       // "category" so aparece sozinho aqui, depois que os outros 3 ja foram
       // resolvidos e a categoria nao deu pra adivinhar (ver finalizeInstallmentExpense)
       missing: Array<"amount" | "description" | "installments" | "category">;
+      categoryOptions?: string[]; // lista numerada de categorias mostrada na pergunta
     };
 
 export type PendingCompletion = PendingCompletionIntent & { createdAt: number };

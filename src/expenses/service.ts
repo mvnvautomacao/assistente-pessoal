@@ -598,6 +598,17 @@ export interface PendingCategorization {
   created_at: string;
   fixed_source: string | null;
   fixed_ref_id: number | null;
+  asked_at: string | null; // quando a pergunta saiu (null = ainda na fila, nao perguntada)
+  shown_categories: string | null; // JSON com a lista numerada que foi mostrada
+}
+
+export function markPendingCategorizationAsked(fromNumber: string, id: number, shownNames: string[]) {
+  db.prepare(`UPDATE pending_categorizations SET asked_at = ?, shown_categories = ? WHERE id = ? AND from_number = ?`).run(
+    new Date(Date.now()).toISOString(),
+    JSON.stringify(shownNames),
+    id,
+    fromNumber
+  );
 }
 
 export function addPendingCategorization(params: {
@@ -643,7 +654,8 @@ export function clearPendingCategorization(fromNumber: string, id: number) {
 // precisar esperar o TTL de verdade passar (ver PENDING_CATEGORIZATION_TTL_MS
 // em router.ts).
 export function backdatePendingCategorizationForTests(id: number, ageMs: number) {
-  db.prepare(`UPDATE pending_categorizations SET created_at = ? WHERE id = ?`).run(new Date(Date.now() - ageMs).toISOString(), id);
+  const at = new Date(Date.now() - ageMs).toISOString();
+  db.prepare(`UPDATE pending_categorizations SET created_at = ?, asked_at = CASE WHEN asked_at IS NULL THEN NULL ELSE ? END WHERE id = ?`).run(at, at, id);
 }
 
 // --- consultas pro dashboard ---

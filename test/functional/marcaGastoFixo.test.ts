@@ -118,7 +118,7 @@ test("Card 15: gasto incompleto -- a marca 'fixo' sobrevive as perguntas de valo
   const ask = await say(app, n, "gasto fixo de luz", { type: "unknown", likely_intent: "expense", description: "luz", is_fixed: true });
   assert.match(ask, /Quanto foi/i);
   await say(app, n, "80"); // valor -> falta categoria (nao conhecida)
-  assert.match(app.last(), /Qual categoria/i);
+  assert.match(app.last(), /Qual é a categoria/i);
   await say(app, n, "Moradia"); // categoria -> falta forma de pagamento (sem padrao)
   assert.match(app.last(), /forma de pagamento/i);
   await say(app, n, "Pix");

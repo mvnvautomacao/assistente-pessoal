@@ -171,7 +171,7 @@ test("mensagem de gasto com categoria desconhecida: fica pendente e pergunta, de
   queueReply([{ type: "expense", amount: 30, category: "CategoriaBemInventadaXYZ", description: "algo estranho", date: "2026-01-11" }]);
   await handleIncomingMessage(evolutionMessage(A, "30 em algo estranho"));
   assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /[Qq]ual categoria/);
+  assert.match(sent[0].text, /[Qq]ual é a categoria/);
 
   // nao enfileiramos nenhuma resposta nova de IA: se o codigo chamasse
   // interpretText aqui (bug), receberia [] e nao mandaria a confirmacao esperada
@@ -279,7 +279,7 @@ test("expense: se um dos gastos do lote nao tem categoria resolvivel, nenhum vir
 
   assert.equal(sent.length, 2); // uma confirmacao pro mercado, uma pergunta de categoria pro outro
   assert.match(sent[0].text, /✅/);
-  assert.match(sent[1].text, /[Qq]ual categoria/);
+  assert.match(sent[1].text, /[Qq]ual é a categoria/);
   assert.equal(searchExpenses(BE4, "mercado sem lote").length, 1);
   assert.equal(searchExpenses(BE4, "algo sem lote").length, 0); // ainda pendente
 });
@@ -440,7 +440,7 @@ test("fila de categorizacao pendente e isolada por numero (outro numero nao inte
   const { sent, queueReply } = withMocks(t);
   queueReply([{ type: "expense", amount: 15, category: "CategoriaSoParaFila", description: "gasto na fila", date: "2026-01-12" }]);
   await handleIncomingMessage(evolutionMessage(P, "15 em algo raro"));
-  assert.match(sent[0].text, /[Qq]ual categoria/);
+  assert.match(sent[0].text, /[Qq]ual é a categoria/);
 
   queueReply([{ type: "list_categories" }]);
   await handleIncomingMessage(evolutionMessage(Q, "quais categorias eu tenho"));
@@ -453,18 +453,18 @@ test("fila de categorizacao pendente e isolada por numero (outro numero nao inte
 // -- se o cliente ignorasse "qual categoria e isso?", TODA mensagem futura
 // dele (um gasto novo, um "oi", qualquer coisa) seria tratada como resposta
 // de categoria pra sempre. Ver PENDING_CATEGORIZATION_TTL_MS em router.ts.
-test("categorizacao pendente expira depois de 30s: salva sozinho com a categoria sugerida e avisa, sem travar a mensagem seguinte", async (t) => {
+test("categorizacao pendente expira depois de 1 min: salva sozinho com a categoria sugerida e avisa, sem travar a mensagem seguinte", async (t) => {
   const T1 = "551100090801";
   seed(T1);
   const { sent, queueReply } = withMocks(t);
 
   queueReply([{ type: "expense", amount: 40, category: "CategoriaExpirada", description: "gasto que expira", date: "2026-01-14" }]);
   await handleIncomingMessage(evolutionMessage(T1, "40 em algo raro"));
-  assert.match(sent[0].text, /[Qq]ual categoria/);
+  assert.match(sent[0].text, /[Qq]ual é a categoria/);
 
   const pendingBeforeExpiry = getNextPendingCategorization(T1);
   assert.ok(pendingBeforeExpiry, "devia ter uma pendencia na fila");
-  backdatePendingCategorizationForTests(pendingBeforeExpiry!.id, 31 * 1000);
+  backdatePendingCategorizationForTests(pendingBeforeExpiry!.id, 61 * 1000);
 
   // mensagem seguinte NAO e resposta de categoria -- e um gasto novo e
   // completo, que so deveria ser tratado normalmente se a pendencia expirada
@@ -494,10 +494,10 @@ test("categorizacao pendente expirada sem NENHUMA categoria sugerida cai em 'Out
   // sem "category" nenhuma na interpretacao -- caso de gasto sem nenhuma pista
   queueReply([{ type: "expense", amount: 8, description: "gasto sem pista nenhuma", date: "2026-01-14" }]);
   await handleIncomingMessage(evolutionMessage(T2, "8 reais"));
-  assert.match(sent[0].text, /[Qq]ual categoria/);
+  assert.match(sent[0].text, /[Qq]ual é a categoria/);
 
   const pending = getNextPendingCategorization(T2)!;
-  backdatePendingCategorizationForTests(pending.id, 31 * 1000);
+  backdatePendingCategorizationForTests(pending.id, 61 * 1000);
 
   queueReply([{ type: "list_categories" }]);
   await handleIncomingMessage(evolutionMessage(T2, "quais categorias eu tenho"));
@@ -515,7 +515,7 @@ test("categorizacao pendente ainda DENTRO do prazo continua tratando a resposta 
   await handleIncomingMessage(evolutionMessage(T3, "22 em algo raro"));
 
   const pending = getNextPendingCategorization(T3)!;
-  backdatePendingCategorizationForTests(pending.id, 5 * 1000); // 5s < 30s, nao expirou
+  backdatePendingCategorizationForTests(pending.id, 50 * 1000); // 50s < 1 min, nao expirou
 
   await handleIncomingMessage(evolutionMessage(T3, "Saúde"));
   assert.equal(sent.length, 2);
@@ -2245,7 +2245,7 @@ test("cancelar: descarta a pergunta de categoria pendente em vez de usar 'cancel
   const { sent, queueReply } = withMocks(t);
   queueReply([{ type: "expense", amount: 33, category: "CategoriaCancelarXYZ", description: "gasto a cancelar", date: today() }]);
   await handleIncomingMessage(evolutionMessage(CN1, "33 em algo"));
-  assert.match(sent[0].text, /[Qq]ual categoria/);
+  assert.match(sent[0].text, /[Qq]ual é a categoria/);
   assert.match(sent[0].text, /cancelar/); // dica de como desistir
 
   await handleIncomingMessage(evolutionMessage(CN1, "cancelar"));

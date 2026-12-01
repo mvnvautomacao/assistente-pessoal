@@ -179,13 +179,26 @@ Nas perguntas com opções (prévia 1/2/3, apagar 1/3, aviso de conta fixa e as 
 5. Responde com o resumo (valor, categoria, data, forma de pagamento) e a dica de desfazer.
 6. Se a categoria tem **orçamento** e o gasto fez o mês bater **80%** ou **100%**, anexa um aviso (módulo 8).
 
+**Quando o assistente não sabe a categoria**, ele pergunta com uma lista numerada. A mesma lista vale para o gasto comum, a compra parcelada e a foto de comprovante.
+
+> 🏷️ Qual é a categoria desse gasto de R$ 45,00 (presente da Ana)?
+> 1. Assinaturas · 2. Compras · 3. Educação · … · 10. Outros
+
+- As categorias aparecem em **ordem alfabética**, com **Outros sempre por último**.
+- O cliente responde com o **número** (digitado ou por áudio) ou com o **nome**. Para criar uma categoria nova, basta escrever o nome dela.
+- O número vale para a lista que foi mostrada e **nunca vira nome de categoria**. Um número que não está na lista, "ok" ou "não sei" fazem o assistente repetir a lista.
+- Se o cliente mandar um **pedido novo** no meio ("gastei 30 no uber", "o que tenho hoje"), o assistente atende o pedido e pergunta a categoria de novo.
+- No gasto comum o cliente tem **1 minuto** para responder. Sem resposta, o gasto é salvo na categoria sugerida (ou em **Outros**) quando chegar a próxima mensagem, com um aviso. Um número que chegue atrasado é ignorado. Na compra parcelada e na foto o prazo é de 5 minutos.
+- Se houver vários gastos sem categoria, o assistente pergunta **um de cada vez**.
+- Dizer **"cancelar"** desiste.
+
 **Vários gastos em uma mensagem** ("50 no mercado e 30 de uber") são registrados juntos.
 
 **Conta fixa:** dizer "conta fixa" ou "gasto fixo" junto marca o gasto como fixo (aparece com o rótulo "(conta fixa)").
 
 ### 4.2 Registrar por foto (comprovante / nota fiscal)
 
-💬 O cliente envia a foto. O assistente lê **valor total, data, estabelecimento** e escolhe **uma categoria** pelo tipo de compra (nunca item por item). A **forma de pagamento nunca vem da foto**: é sempre perguntada. Como foto erra mais que texto, **sempre** pede confirmação antes de registrar. Foto ilegível: pede para reenviar mais nítida ou digitar o gasto.
+💬 O cliente envia a foto. O assistente lê **valor total, data, estabelecimento** e escolhe **uma categoria** pelo tipo de compra (nunca item por item); se não conseguir, pergunta com a lista numerada (item 4.1). A **forma de pagamento nunca vem da foto**: é sempre perguntada. Como foto erra mais que texto, **sempre** pede confirmação antes de registrar. Foto ilegível: pede para reenviar mais nítida ou digitar o gasto.
 
 ### 4.3 Editar um gasto
 
@@ -240,7 +253,7 @@ Nas perguntas com opções (prévia 1/2/3, apagar 1/3, aviso de conta fixa e as 
 
 **O que o assistente faz**
 
-- Aceita o **valor total** ("1500 em 3x") **ou o valor de cada parcela** ("3 parcelas de 500"); se faltar algo (quantidade, valor, descrição, categoria, forma de pagamento), **pergunta só o que falta**.
+- Aceita o **valor total** ("1500 em 3x") **ou o valor de cada parcela** ("3 parcelas de 500"); se faltar algo (quantidade, valor, descrição, categoria, forma de pagamento), **pergunta só o que falta**. A categoria é perguntada com a lista numerada (item 4.1).
 - Cria **uma linha de gasto por parcela**, uma por mês, no mesmo dia (dia 31 em mês curto cai no último dia do mês). A descrição recebe a marca **"(parcela 3/6)"**.
 - Se o valor total não divide exato, a **última parcela** ajusta os centavos e a mensagem avisa.
 - Cada parcela aparece **no mês dela**: as de meses futuros não poluem as listas do mês atual, mas contam no total do mês em que vencem e entram na **agenda financeira** (módulo 15).

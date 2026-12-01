@@ -12,6 +12,7 @@ export interface PendingReceiptConfirmation {
   totalAmount: number;
   category?: string;
   paymentMethod?: string;
+  categoryOptions?: string[]; // lista numerada de categorias mostrada na pergunta
   awaiting: "category" | "payment_method" | "confirm";
   createdAt: number;
 }

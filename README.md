@@ -3,6 +3,7 @@
 Bot de WhatsApp que:
 - Recebe texto, áudio e foto de comprovante
 - Registra e categoriza gastos automaticamente (com aprendizado e alerta de orçamento), isolado por número
+- **Pergunta de categoria com lista numerada:** quando o bot não sabe a categoria (gasto comum, compra parcelada ou foto de comprovante), manda as categorias do cliente em ordem alfabética, com **Outros sempre por último**, e aceita o **número** (digitado ou falado) ou o **nome**; um nome que não está na lista cria a categoria. O número vale para a lista que foi mostrada (guardada junto da pergunta) e **nunca vira categoria**: número fora da lista, "ok" ou "1 e 2" repetem a lista. Um pedido novo ("gastei 30 no uber", "o que tenho hoje") é atendido e a pergunta volta em seguida; frase com valor ou verbo de comando também nunca vira nome de categoria. No gasto comum o prazo é de **1 minuto**, contado de quando a pergunta foi enviada (vários gastos sem categoria são perguntados um de cada vez): vencido, o gasto é salvo na categoria sugerida ou em "Outros" na mensagem seguinte, e um número atrasado é ignorado. Compra parcelada e comprovante continuam com 5 minutos. Código em `src/expenses/categoryChoice.ts`.
 - Cria e cancela eventos no Google Calendar
 - Cria lembretes que o próprio bot te manda de volta no WhatsApp, na hora certa
 - Manda relatório de gastos automático (semanal/mensal) e sob demanda

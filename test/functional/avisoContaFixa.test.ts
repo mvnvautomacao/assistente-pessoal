@@ -267,7 +267,7 @@ test("Card 15: sem categoria conhecida o lancamento pergunta a categoria como nu
   const bill = openCheckin(n, { name: "Internet casa" });
   await say(app, n, "1");
   await say(app, n, "R$ 99,90");
-  assert.match(app.sent[app.sent.length - 2].text, /Qual categoria/i);
+  assert.match(app.sent[app.sent.length - 2].text, /Qual é a categoria/i);
   await say(app, n, "Moradia");
   const rows = fixedRows(n);
   assert.equal(rows.length, 1);
