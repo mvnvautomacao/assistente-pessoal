@@ -45,7 +45,7 @@ import { db } from "../../src/db";
 import { setPending } from "../../src/pending/store";
 import * as remindersService from "../../src/reminders/service";
 import { listRecurringExpenses, createRecurringExpense, getRecurringExpenseById } from "../../src/expenses/recurring";
-import { listBillAlerts, getBillAlertById, createBillAlert } from "../../src/bills/service";
+import { listBillAlerts, getBillAlertById, createBillAlert, lastBillDueDate } from "../../src/bills/service";
 import { setPendingBillCheckin } from "../../src/bills/pendingCheckin";
 
 function evolutionMessage(from: string, text: string) {
@@ -1549,7 +1549,8 @@ test("bill checkin: responder que ja pagou fecha o ciclo do mes, sem lancar gast
   await handleIncomingMessage(evolutionMessage(BA8, "pular"));
   assert.match(sent[1].text, /mês que vem/i);
   const updated = getBillAlertById(BA8, bill.id)!;
-  assert.equal(updated.confirmed_month, today().slice(0, 7));
+  // fecha o ciclo do ULTIMO vencimento: antes do dia 5, ainda e o do mes anterior
+  assert.equal(updated.confirmed_month, lastBillDueDate(5, today()).yearMonth);
   assert.equal(updated.snoozed_until, null);
 });
 
